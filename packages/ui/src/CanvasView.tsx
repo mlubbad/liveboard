@@ -1,0 +1,490 @@
+// Host-neutral CanvasView: renders sections and artboards at exact world coordinates
+// (80 px Paper gaps), driven by CameraController with ZERO React re-renders during pan/zoom.
+
+import { memo, useCallback, useEffect, useRef } from "react";
+import { ExternalLink, Maximize2 } from "lucide-react";
+import {
+  fitCamera,
+  type ActiveTool,
+  type BoardLayout,
+  type Camera,
+  type LiveboardHost,
+  type Screen,
+  type ScreenAnnotation,
+  type ScreenLayout,
+  type SectionLayout,
+} from "@liveboard/core";
+import { AnnotationOverlay } from "./AnnotationOverlay";
+import { CameraController } from "./CameraController";
+
+/** Explicit pointer gesture state — never inferred from booleans. */
+type CanvasGesture =
+  | { readonly kind: "idle" }
+  | {
+      readonly kind: "panning";
+      readonly pointerId: number;
+      readonly startClientX: number;
+      readonly startClientY: number;
+      readonly startCamX: number;
+      readonly startCamY: number;
+      readonly moved: boolean;
+    };
+
+const ArtboardCard = memo(function ArtboardCard({
+  item,
+  assetUrl,
+  annotations,
+  activeTool,
+  drawColor,
+  showResolved,
+  host,
+  selected,
+  onSelect,
+  onFocus,
+  onOpenExternal,
+}: {
+  item: ScreenLayout;
+  assetUrl: string;
+  annotations: readonly ScreenAnnotation[];
+  activeTool: ActiveTool;
+  drawColor: string;
+  showResolved: boolean;
+  host: LiveboardHost;
+  selected: boolean;
+  onSelect: (screenId: string) => void;
+  onFocus: (screenId: string) => void;
+  onOpenExternal?: (url: string) => void;
+}) {
+  const { screen, rect } = item;
+  const metaBadge = screen.stateLabel ?? screen.persona;
+  const compact = rect.width < 520;
+
+  return (
+    <div
+      className={`lb-artboard ${selected ? "lb-artboard-selected" : ""} ${compact ? "lb-artboard-compact" : ""}`}
+      data-artboard={screen.id}
+      data-section-id={screen.sectionId}
+      style={{
+        left: rect.x,
+        top: rect.y,
+        width: rect.width,
+        height: rect.height,
+      }}
+    >
+      <div className="lb-artboard-head" data-artboard-head={screen.id}>
+        <div className="lb-artboard-titles">
+          <span className="lb-artboard-title">{screen.title}</span>
+          {metaBadge && <span className="lb-artboard-pill">{metaBadge}</span>}
+          {screen.route && <span className="lb-artboard-route">{screen.route}</span>}
+        </div>
+        <div className="lb-artboard-actions">
+          <button
+            type="button"
+            className="lb-chip-btn"
+            aria-label={`Focus ${screen.title}`}
+            title="Focus screen (Enter)"
+            onClick={(e) => {
+              e.stopPropagation();
+              onFocus(screen.id);
+            }}
+          >
+            <Maximize2 size={13} />
+            <span>Focus</span>
+          </button>
+          {screen.url && (
+            <button
+              type="button"
+              className="lb-chip-btn"
+              aria-label={`Open ${screen.title} live`}
+              title="Open live page"
+              onClick={(e) => {
+                e.stopPropagation();
+                if (onOpenExternal) onOpenExternal(screen.url!);
+                else window.open(screen.url!, "_blank", "noopener,noreferrer");
+              }}
+            >
+              <ExternalLink size={13} />
+            </button>
+          )}
+        </div>
+      </div>
+
+      <div
+        className="lb-artboard-frame"
+        data-artboard-frame={screen.id}
+        role="button"
+        tabIndex={0}
+        aria-label={`${screen.title}${metaBadge ? `, ${metaBadge}` : ""}`}
+        onClick={(e) => {
+          e.stopPropagation();
+          onSelect(screen.id);
+        }}
+        onDoubleClick={(e) => {
+          e.stopPropagation();
+          onFocus(screen.id);
+        }}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") {
+            e.preventDefault();
+            onFocus(screen.id);
+          }
+        }}
+      >
+        <img
+          src={assetUrl}
+          alt={screen.title}
+          width={rect.width}
+          height={rect.height}
+          decoding="async"
+          draggable={false}
+          className="lb-artboard-img"
+        />
+      </div>
+
+      <AnnotationOverlay
+        screen={screen}
+        annotations={annotations}
+        activeTool={activeTool}
+        drawColor={drawColor}
+        showResolved={showResolved}
+        host={host}
+        scaledForCanvas
+      />
+    </div>
+  );
+});
+
+const SectionHeading = memo(function SectionHeading({
+  sectionLayout,
+}: {
+  sectionLayout: SectionLayout;
+}) {
+  const { section, headerRect, screens } = sectionLayout;
+  return (
+    <div
+      className="lb-section-header"
+      data-section-header={section.id}
+      style={
+        {
+          left: headerRect.x,
+          top: headerRect.y,
+          height: headerRect.height,
+          "--lb-section-w": `${headerRect.width}px`,
+        } as React.CSSProperties
+      }
+    >
+      <h2 className="lb-section-title">{section.title}</h2>
+      <span className="lb-section-count">
+        {screens.length} {screens.length === 1 ? "screen" : "screens"}
+      </span>
+      {section.description && <span className="lb-section-desc">{section.description}</span>}
+    </div>
+  );
+});
+
+export interface CanvasHandle {
+  fitAll(): void;
+  zoomIn(): void;
+  zoomOut(): void;
+  zoomTo100(): void;
+  jumpToSection(sectionId: string): void;
+  getCamera(): Camera;
+  setCameraImmediate(camera: Camera): void;
+}
+
+const EMPTY_ANNOTATIONS: readonly ScreenAnnotation[] = [];
+
+export const CanvasView = memo(function CanvasView({
+  layout,
+  annotationsByScreen,
+  activeTool,
+  drawColor,
+  showResolved,
+  host,
+  selectedScreenId,
+  initialCamera,
+  zoomReadoutRef,
+  handleRef,
+  onSelectScreen,
+  onFocusScreen,
+}: {
+  layout: BoardLayout;
+  annotationsByScreen: ReadonlyMap<string, readonly ScreenAnnotation[]>;
+  activeTool: ActiveTool;
+  drawColor: string;
+  showResolved: boolean;
+  host: LiveboardHost;
+  selectedScreenId: string | null;
+  initialCamera: Camera | null;
+  zoomReadoutRef: React.RefObject<HTMLElement | null>;
+  handleRef: React.MutableRefObject<CanvasHandle | null>;
+  onSelectScreen: (screenId: string | null) => void;
+  onFocusScreen: (screenId: string, returnCamera: Camera) => void;
+}) {
+  const renderCountRef = useRef(0);
+  renderCountRef.current += 1;
+
+  const stageRef = useRef<HTMLDivElement>(null);
+  const gridRef = useRef<HTMLDivElement>(null);
+  const worldRef = useRef<HTMLDivElement>(null);
+  const controllerRef = useRef<CameraController | null>(null);
+  const gestureRef = useRef<CanvasGesture>({ kind: "idle" });
+  const spaceHeldRef = useRef(false);
+  const hasFittedRef = useRef(false);
+
+  if (!controllerRef.current) {
+    controllerRef.current = new CameraController(initialCamera ?? { x: 0, y: 0, zoom: 0.4 });
+  }
+
+  const reducedMotion = () =>
+    typeof window !== "undefined" &&
+    window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+  const viewportSize = useCallback(() => {
+    const el = stageRef.current;
+    return {
+      width: el?.clientWidth || 1280,
+      height: el?.clientHeight || 800,
+    };
+  }, []);
+
+  const computeFit = useCallback(
+    () => fitCamera(layout.bounds, viewportSize(), 72),
+    [layout.bounds, viewportSize],
+  );
+
+  // Bind DOM targets once and fit on initial mount (or restore returned camera).
+  useEffect(() => {
+    const ctrl = controllerRef.current!;
+    ctrl.bind({
+      world: worldRef.current,
+      grid: gridRef.current,
+      zoomReadout: zoomReadoutRef.current,
+    });
+    if (!hasFittedRef.current) {
+      hasFittedRef.current = true;
+      const startCam = initialCamera ?? computeFit();
+      ctrl.setImmediate(startCam);
+      ctrl.applyNow();
+    }
+    return () => {
+      ctrl.dispose();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Re-bind zoomReadoutRef if parent mounts it after effect.
+  useEffect(() => {
+    controllerRef.current?.bind({
+      world: worldRef.current,
+      grid: gridRef.current,
+      zoomReadout: zoomReadoutRef.current,
+    });
+  }, [zoomReadoutRef, layout]);
+
+  // Expose imperative controls to the top toolbar (zero React state on pan/zoom).
+  useEffect(() => {
+    const ctrl = controllerRef.current!;
+    handleRef.current = {
+      fitAll() {
+        ctrl.glideTo(computeFit(), reducedMotion());
+      },
+      zoomIn() {
+        const vp = viewportSize();
+        ctrl.zoomAt(1.25, { x: vp.width / 2, y: vp.height / 2 });
+      },
+      zoomOut() {
+        const vp = viewportSize();
+        ctrl.zoomAt(0.8, { x: vp.width / 2, y: vp.height / 2 });
+      },
+      zoomTo100() {
+        const vp = viewportSize();
+        ctrl.setZoomAt(1, { x: vp.width / 2, y: vp.height / 2 });
+      },
+      jumpToSection(sectionId: string) {
+        const found = layout.sections.find((s) => s.section.id === sectionId);
+        if (!found) return;
+        const target = fitCamera(found.bounds, viewportSize(), 80);
+        ctrl.glideTo(target, reducedMotion());
+      },
+      getCamera() {
+        return ctrl.getCamera();
+      },
+      setCameraImmediate(camera: Camera) {
+        ctrl.setImmediate(camera);
+        ctrl.applyNow();
+      },
+    };
+    return () => {
+      handleRef.current = null;
+    };
+  }, [computeFit, handleRef, layout.sections, viewportSize]);
+
+  // Non-passive wheel listener for smooth native trackpad pan & pinch-zoom (zero React renders).
+  useEffect(() => {
+    const stage = stageRef.current;
+    if (!stage) return;
+    const ctrl = controllerRef.current!;
+
+    const onWheel = (event: WheelEvent) => {
+      event.preventDefault();
+      const rect = stage.getBoundingClientRect();
+      const anchor = { x: event.clientX - rect.left, y: event.clientY - rect.top };
+
+      if (event.ctrlKey || event.metaKey) {
+        const clampedDelta = Math.max(-40, Math.min(40, event.deltaY));
+        const factor = Math.exp(-clampedDelta * 0.012);
+        ctrl.zoomAt(factor, anchor);
+      } else {
+        ctrl.panBy(-event.deltaX, -event.deltaY);
+      }
+    };
+
+    stage.addEventListener("wheel", onWheel, { passive: false });
+    return () => stage.removeEventListener("wheel", onWheel);
+  }, []);
+
+  // Spacebar pan cursor & keyboard shortcuts (Fit / Zoom).
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      const target = event.target as HTMLElement | null;
+      if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable)) {
+        return;
+      }
+      if (event.code === "Space" && !spaceHeldRef.current) {
+        spaceHeldRef.current = true;
+        stageRef.current?.classList.add("lb-stage-grab");
+      }
+      if ((event.metaKey || event.ctrlKey) && event.key === "0") {
+        event.preventDefault();
+        handleRef.current?.fitAll();
+      } else if ((event.metaKey || event.ctrlKey) && (event.key === "=" || event.key === "+")) {
+        event.preventDefault();
+        handleRef.current?.zoomIn();
+      } else if ((event.metaKey || event.ctrlKey) && event.key === "-") {
+        event.preventDefault();
+        handleRef.current?.zoomOut();
+      }
+    };
+    const onKeyUp = (event: KeyboardEvent) => {
+      if (event.code === "Space") {
+        spaceHeldRef.current = false;
+        stageRef.current?.classList.remove("lb-stage-grab");
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("keyup", onKeyUp);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("keyup", onKeyUp);
+    };
+  }, [handleRef]);
+
+  const handlePointerDown = useCallback((event: React.PointerEvent<HTMLDivElement>) => {
+    const isMiddle = event.button === 1;
+    const isPrimary = event.button === 0;
+    const onInteractive = (event.target as HTMLElement | null)?.closest(
+      "[data-artboard-frame], [data-bubble-marker], [data-bubble-card], [data-anno-overlay], button",
+    );
+
+    // Pan with middle mouse, Space+drag anywhere, or left-drag on canvas background.
+    if (isMiddle || (isPrimary && (spaceHeldRef.current || !onInteractive))) {
+      event.preventDefault();
+      const ctrl = controllerRef.current!;
+      const cam = ctrl.getCamera();
+      gestureRef.current = {
+        kind: "panning",
+        pointerId: event.pointerId,
+        startClientX: event.clientX,
+        startClientY: event.clientY,
+        startCamX: cam.x,
+        startCamY: cam.y,
+        moved: false,
+      };
+      event.currentTarget.setPointerCapture(event.pointerId);
+      event.currentTarget.classList.add("lb-stage-grabbing");
+    }
+  }, []);
+
+  const handlePointerMove = useCallback((event: React.PointerEvent<HTMLDivElement>) => {
+    const g = gestureRef.current;
+    if (g.kind !== "panning" || g.pointerId !== event.pointerId) return;
+    const dx = event.clientX - g.startClientX;
+    const dy = event.clientY - g.startClientY;
+    if (!g.moved && (Math.abs(dx) > 2 || Math.abs(dy) > 2)) {
+      gestureRef.current = { ...g, moved: true };
+    }
+    const ctrl = controllerRef.current!;
+    ctrl.setImmediate({
+      x: g.startCamX + dx,
+      y: g.startCamY + dy,
+      zoom: ctrl.getCamera().zoom,
+    });
+  }, []);
+
+  const handlePointerUp = useCallback(
+    (event: React.PointerEvent<HTMLDivElement>) => {
+      const g = gestureRef.current;
+      if (g.kind !== "panning" || g.pointerId !== event.pointerId) return;
+      gestureRef.current = { kind: "idle" };
+      event.currentTarget.classList.remove("lb-stage-grabbing");
+      if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+        event.currentTarget.releasePointerCapture(event.pointerId);
+      }
+      if (!g.moved) {
+        onSelectScreen(null);
+      }
+    },
+    [onSelectScreen],
+  );
+
+  const handleFocus = useCallback(
+    (screenId: string) => {
+      const cam = controllerRef.current?.getCamera() ?? { x: 0, y: 0, zoom: 1 };
+      onFocusScreen(screenId, cam);
+    },
+    [onFocusScreen],
+  );
+
+  return (
+    <div
+      ref={stageRef}
+      className="lb-stage"
+      data-liveboard-canvas=""
+      data-render-count={renderCountRef.current}
+      onPointerDown={handlePointerDown}
+      onPointerMove={handlePointerMove}
+      onPointerUp={handlePointerUp}
+      onPointerCancel={handlePointerUp}
+    >
+      <div ref={gridRef} className="lb-grid" aria-hidden="true" />
+      <div ref={worldRef} className="lb-world" data-liveboard-world="">
+        {layout.sections.map((sectionLayout) => (
+          <SectionHeading key={sectionLayout.section.id} sectionLayout={sectionLayout} />
+        ))}
+        {layout.sections.flatMap((sectionLayout) =>
+          sectionLayout.screens.map((item) => (
+            <ArtboardCard
+              key={item.screen.id}
+              item={item}
+              assetUrl={host.assetUrl(item.screen.image.hash)}
+              annotations={annotationsByScreen.get(item.screen.id) ?? EMPTY_ANNOTATIONS}
+              activeTool={activeTool}
+              drawColor={drawColor}
+              showResolved={showResolved}
+              host={host}
+              selected={selectedScreenId === item.screen.id}
+              onSelect={onSelectScreen}
+              onFocus={handleFocus}
+              onOpenExternal={host.openExternalUrl}
+            />
+          )),
+        )}
+      </div>
+    </div>
+  );
+});
+
+export function allOrderedScreens(layout: BoardLayout): Screen[] {
+  return layout.sections.flatMap((s) => s.screens.map((item) => item.screen));
+}

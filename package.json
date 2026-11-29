@@ -1,0 +1,35 @@
+{
+  "name": "liveboard",
+  "private": true,
+  "description": "Paper-style app screen board for humans and agents — headless capture, 60 fps canvas, Focus mode, Pages, and visual annotations.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/plannotator/liveboard.git"
+  },
+  "homepage": "https://github.com/plannotator/liveboard",
+  "bugs": {
+    "url": "https://github.com/plannotator/liveboard/issues"
+  },
+  "type": "module",
+  "packageManager": "pnpm@10.34.3",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build": "pnpm -r build",
+    "build:web": "pnpm --filter @liveboard/server build:web",
+    "dev": "pnpm --filter @liveboard/server dev",
+    "serve": "node packages/server/src/cli.ts serve",
+    "liveboard": "node packages/server/src/cli.ts",
+    "typecheck": "pnpm -r typecheck",
+    "test:host-neutral": "node tests/host-neutral.test.mjs",
+    "test:e2e": "node tests/e2e/run.mjs",
+    "test": "pnpm typecheck && pnpm build:web && pnpm test:host-neutral && pnpm test:e2e"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "playwright": "^1.51.0",
+    "typescript": "^5.8.2"
+  }
+}

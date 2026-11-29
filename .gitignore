@@ -1,0 +1,8 @@
+node_modules
+dist
+.liveboard
+.liveboard-e2e-shots
+reference
+*.log
+.DS_Store
+test-results

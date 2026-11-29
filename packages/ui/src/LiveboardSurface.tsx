@@ -1,0 +1,649 @@
+// Host-neutral root component: LiveboardSurface.
+// Runs identically standalone, inside Plannotator Inbox, or in an E2E harness.
+// Explicit LoadState and ViewMode discriminated unions — no implicit state machines.
+
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Maximize, Minus, Moon, PanelLeftOpen, Plus, Sun } from "lucide-react";
+import {
+  DEFAULT_PAGE_ID,
+  layoutBoard,
+  orderedSectionsForPage,
+  resolveBoardPages,
+  type ActiveTool,
+  type BoardSnapshot,
+  type BoardSummary,
+  type Camera,
+  type LiveboardEvent,
+  type LiveboardHost,
+  type ScreenAnnotation,
+  type ThemeMode,
+  type ViewMode,
+} from "@liveboard/core";
+import { allOrderedScreens, CanvasView, type CanvasHandle } from "./CanvasView";
+import { FocusView } from "./FocusView";
+import { PagesSidebar, type PageNavEntry } from "./PagesSidebar";
+import { MARKUP_COLORS, ToolPill } from "./ToolPill";
+
+/** Explicit sidebar visibility preference — auto opens when a board has 2+ Pages. */
+type SidebarPreference = "auto" | "open" | "closed";
+
+type LoadState =
+  | { readonly kind: "loading" }
+  | { readonly kind: "error"; readonly message: string }
+  | {
+      readonly kind: "ready";
+      readonly boards: readonly BoardSummary[];
+      readonly snapshot: BoardSnapshot | null;
+    };
+
+function applyEventToSnapshot(
+  snapshot: BoardSnapshot,
+  event: LiveboardEvent,
+): BoardSnapshot {
+  const { payload } = event;
+  const nextSeq = Math.max(snapshot.seq, event.seq);
+
+  switch (payload.kind) {
+    case "board": {
+      if (payload.record.id !== snapshot.board.id) return { ...snapshot, seq: nextSeq };
+      return { ...snapshot, seq: nextSeq, board: payload.record };
+    }
+    case "page": {
+      if (payload.record.boardId !== snapshot.board.id) return { ...snapshot, seq: nextSeq };
+      const filtered = (snapshot.pages ?? []).filter((p) => p.id !== payload.record.id);
+      const next =
+        payload.record.deletedAt === null ? [...filtered, payload.record] : filtered;
+      return { ...snapshot, seq: nextSeq, pages: next };
+    }
+    case "section": {
+      if (payload.record.boardId !== snapshot.board.id) return { ...snapshot, seq: nextSeq };
+      const filtered = snapshot.sections.filter((s) => s.id !== payload.record.id);
+      const next =
+        payload.record.deletedAt === null ? [...filtered, payload.record] : filtered;
+      return { ...snapshot, seq: nextSeq, sections: next };
+    }
+    case "screen": {
+      if (payload.record.boardId !== snapshot.board.id) return { ...snapshot, seq: nextSeq };
+      const filtered = snapshot.screens.filter((s) => s.id !== payload.record.id);
+      const next =
+        payload.record.deletedAt === null ? [...filtered, payload.record] : filtered;
+      return { ...snapshot, seq: nextSeq, screens: next };
+    }
+    case "annotation": {
+      if (payload.record.boardId !== snapshot.board.id) return { ...snapshot, seq: nextSeq };
+      const filtered = snapshot.annotations.filter((a) => a.id !== payload.record.id);
+      const next =
+        payload.record.deletedAt === null ? [...filtered, payload.record] : filtered;
+      return { ...snapshot, seq: nextSeq, annotations: next };
+    }
+  }
+}
+
+export interface LiveboardSurfaceProps {
+  readonly host: LiveboardHost;
+  readonly boardId?: string | null;
+  readonly onSelectBoard?: (boardId: string) => void;
+  readonly theme: ThemeMode;
+  readonly onThemeChange?: (next: ThemeMode) => void;
+}
+
+export function LiveboardSurface({
+  host,
+  boardId,
+  onSelectBoard,
+  theme,
+  onThemeChange,
+}: LiveboardSurfaceProps) {
+  const [loadState, setLoadState] = useState<LoadState>({ kind: "loading" });
+  const [activeBoardId, setActiveBoardId] = useState<string | null>(boardId ?? null);
+  const [activePageId, setActivePageId] = useState<string | null>(null);
+  const [sidebarPref, setSidebarPref] = useState<SidebarPreference>("auto");
+  const [viewMode, setViewMode] = useState<ViewMode>({ kind: "canvas" });
+  const [activeTool, setActiveTool] = useState<ActiveTool>("select");
+  const [drawColor, setDrawColor] = useState<string>(MARKUP_COLORS[0].hex);
+  const [showResolved, setShowResolved] = useState(false);
+  const [selectedScreenId, setSelectedScreenId] = useState<string | null>(null);
+  const [restoredCamera, setRestoredCamera] = useState<Camera | null>(null);
+
+  const canvasHandleRef = useRef<CanvasHandle | null>(null);
+  const zoomReadoutRef = useRef<HTMLSpanElement | null>(null);
+  const activeBoardIdRef = useRef<string | null>(activeBoardId);
+  activeBoardIdRef.current = activeBoardId;
+  const pagesCountRef = useRef<number>(0);
+  const cameraByPageRef = useRef<Map<string, Camera>>(new Map());
+
+  // Keyboard tool shortcuts (V/C/D/A/R) and Esc-to-select in Canvas mode.
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.metaKey || event.ctrlKey || event.altKey) return;
+      const target = event.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable)
+      ) {
+        return;
+      }
+      const key = event.key.toLowerCase();
+      if (key === "v") setActiveTool("select");
+      else if (key === "c") setActiveTool("comment");
+      else if (key === "d") setActiveTool("draw");
+      else if (key === "a") setActiveTool("arrow");
+      else if (key === "r") setActiveTool("rect");
+      else if (event.key === "[" && viewMode.kind === "canvas") {
+        setSidebarPref((prev) => {
+          const currentlyOpen = prev === "open" || (prev === "auto" && pagesCountRef.current > 1);
+          return currentlyOpen ? "closed" : "open";
+        });
+      } else if (event.key === "Escape" && viewMode.kind === "canvas" && activeTool !== "select") {
+        setActiveTool("select");
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [activeTool, viewMode.kind]);
+
+  useEffect(() => {
+    if (boardId !== undefined && boardId !== activeBoardId) {
+      setActiveBoardId(boardId);
+      setActivePageId(null);
+      setViewMode({ kind: "canvas" });
+      setRestoredCamera(null);
+    }
+  }, [boardId, activeBoardId]);
+
+  const loadAll = useCallback(
+    async (wantedBoardId: string | null) => {
+      try {
+        const boards = await host.listBoards();
+        const chosenId =
+          (wantedBoardId && boards.some((b) => b.id === wantedBoardId) ? wantedBoardId : null) ??
+          boards[0]?.id ??
+          null;
+        const snapshot = chosenId ? await host.loadBoard(chosenId) : null;
+        setActiveBoardId(chosenId);
+        setLoadState({ kind: "ready", boards, snapshot });
+      } catch (err) {
+        setLoadState({
+          kind: "error",
+          message: err instanceof Error ? err.message : "Unable to load Liveboard.",
+        });
+      }
+    },
+    [host],
+  );
+
+  // Initial load + reload when board changes.
+  useEffect(() => {
+    void loadAll(activeBoardId);
+  }, [activeBoardId, loadAll]);
+
+  // Subscribe to cursor-resumable live SSE events from the host.
+  const currentSeq = loadState.kind === "ready" ? (loadState.snapshot?.seq ?? 0) : 0;
+  const isReady = loadState.kind === "ready";
+
+  useEffect(() => {
+    if (!isReady) return;
+    return host.subscribe(
+      currentSeq,
+      (event) => {
+        setLoadState((prev) => {
+          if (prev.kind !== "ready") return prev;
+          if (!prev.snapshot) {
+            if (event.payload.kind === "board" && event.payload.record.archivedAt === null) {
+              void loadAll(event.payload.record.id);
+            }
+            return prev;
+          }
+          const nextSnapshot = applyEventToSnapshot(prev.snapshot, event);
+          let nextBoards = prev.boards;
+          if (event.payload.kind === "board") {
+            const b = event.payload.record;
+            const exists = prev.boards.some((item) => item.id === b.id);
+            if (!exists && b.archivedAt === null) {
+              void host.listBoards().then((fresh) => {
+                setLoadState((cur) => (cur.kind === "ready" ? { ...cur, boards: fresh } : cur));
+              });
+            } else {
+              nextBoards = prev.boards.map((item) =>
+                item.id === b.id ? { ...item, name: b.name, updatedAt: b.updatedAt } : item,
+              );
+            }
+          }
+          return { ...prev, boards: nextBoards, snapshot: nextSnapshot };
+        });
+      },
+      () => {
+        void loadAll(activeBoardIdRef.current);
+      },
+    );
+    // Subscribe once when ready; reconnect reloads cleanly.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isReady, host]);
+
+  const snapshot = loadState.kind === "ready" ? loadState.snapshot : null;
+  const boards = loadState.kind === "ready" ? loadState.boards : [];
+  const pages = useMemo(() => (snapshot ? resolveBoardPages(snapshot) : []), [snapshot]);
+  pagesCountRef.current = pages.length;
+  const resolvedPageId = useMemo(() => {
+    if (activePageId && pages.some((p) => p.id === activePageId)) return activePageId;
+    return pages[0]?.id ?? DEFAULT_PAGE_ID;
+  }, [activePageId, pages]);
+  const activePage = useMemo(
+    () => pages.find((p) => p.id === resolvedPageId) ?? null,
+    [pages, resolvedPageId],
+  );
+  const hasMultiplePages = pages.length > 1;
+  const sidebarOpen =
+    sidebarPref === "open" || (sidebarPref === "auto" && hasMultiplePages);
+
+  const layout = useMemo(
+    () => (snapshot ? layoutBoard(snapshot, resolvedPageId) : null),
+    [snapshot, resolvedPageId],
+  );
+  const orderedScreens = useMemo(() => (layout ? allOrderedScreens(layout) : []), [layout]);
+
+  const annotationsByScreen = useMemo(() => {
+    const map = new Map<string, ScreenAnnotation[]>();
+    if (!snapshot) return map;
+    for (const ann of snapshot.annotations) {
+      if (ann.deletedAt !== null) continue;
+      const list = map.get(ann.screenId) ?? [];
+      list.push(ann);
+      map.set(ann.screenId, list);
+    }
+    for (const list of map.values()) {
+      list.sort((a, b) => a.number - b.number);
+    }
+    return map;
+  }, [snapshot]);
+
+  const pageNavEntries = useMemo<readonly PageNavEntry[]>(() => {
+    if (!snapshot) return [];
+    const activeScreens = snapshot.screens.filter((s) => s.deletedAt === null);
+    return pages.map((page) => {
+      const sections = orderedSectionsForPage(snapshot, page.id);
+      const sectionIds = new Set(sections.map((s) => s.id));
+      let screenCount = 0;
+      let openAnnotationCount = 0;
+      for (const sc of activeScreens) {
+        if (!sectionIds.has(sc.sectionId)) continue;
+        screenCount += 1;
+        const anns = annotationsByScreen.get(sc.id);
+        if (anns) {
+          for (const a of anns) {
+            if (a.status === "open") openAnnotationCount += 1;
+          }
+        }
+      }
+      return { page, sections, screenCount, openAnnotationCount };
+    });
+  }, [annotationsByScreen, pages, snapshot]);
+
+  const { openCount, resolvedCount } = useMemo(() => {
+    const screenIds =
+      viewMode.kind === "focus"
+        ? new Set([viewMode.screenId])
+        : new Set(orderedScreens.map((s) => s.id));
+    let open = 0;
+    let resolved = 0;
+    for (const sid of screenIds) {
+      for (const ann of annotationsByScreen.get(sid) ?? []) {
+        if (ann.status === "resolved") resolved += 1;
+        else open += 1;
+      }
+    }
+    return { openCount: open, resolvedCount: resolved };
+  }, [annotationsByScreen, orderedScreens, viewMode]);
+
+  const handleToggleResolved = useCallback(() => setShowResolved((v) => !v), []);
+  const handleResetTool = useCallback(() => setActiveTool("select"), []);
+  const handleToggleSidebar = useCallback(() => {
+    setSidebarPref(sidebarOpen ? "closed" : "open");
+  }, [sidebarOpen]);
+
+  const handleSelectBoard = useCallback(
+    (nextId: string) => {
+      setActiveBoardId(nextId);
+      setActivePageId(null);
+      setViewMode({ kind: "canvas" });
+      setSelectedScreenId(null);
+      setRestoredCamera(null);
+      onSelectBoard?.(nextId);
+    },
+    [onSelectBoard],
+  );
+
+  const handleSelectPage = useCallback(
+    (nextPageId: string) => {
+      if (!snapshot || nextPageId === resolvedPageId) return;
+      const curCam = canvasHandleRef.current?.getCamera();
+      if (curCam) {
+        cameraByPageRef.current.set(`${snapshot.board.id}:${resolvedPageId}`, curCam);
+      }
+      const saved = cameraByPageRef.current.get(`${snapshot.board.id}:${nextPageId}`) ?? null;
+      setRestoredCamera(saved);
+      setActivePageId(nextPageId);
+      setSelectedScreenId(null);
+    },
+    [resolvedPageId, snapshot],
+  );
+
+  const handleCreatePage = useCallback(
+    async (title: string) => {
+      if (!snapshot || !host.createPage) return;
+      const created = await host.createPage(snapshot.board.id, { title });
+      setLoadState((prev) => {
+        if (prev.kind !== "ready" || !prev.snapshot || prev.snapshot.board.id !== snapshot.board.id) {
+          return prev;
+        }
+        const exists = (prev.snapshot.pages ?? []).some((p) => p.id === created.id);
+        const nextPages = exists ? prev.snapshot.pages : [...(prev.snapshot.pages ?? []), created];
+        const nextOrder = prev.snapshot.board.pageOrder.includes(created.id)
+          ? prev.snapshot.board.pageOrder
+          : [...prev.snapshot.board.pageOrder, created.id];
+        return {
+          ...prev,
+          snapshot: {
+            ...prev.snapshot,
+            board: { ...prev.snapshot.board, pageOrder: nextOrder },
+            pages: nextPages,
+          },
+        };
+      });
+      const curCam = canvasHandleRef.current?.getCamera();
+      if (curCam) {
+        cameraByPageRef.current.set(`${snapshot.board.id}:${resolvedPageId}`, curCam);
+      }
+      setRestoredCamera(null);
+      setActivePageId(created.id);
+      setSelectedScreenId(null);
+    },
+    [host, resolvedPageId, snapshot],
+  );
+
+  const handleFocusScreen = useCallback((screenId: string, returnCamera: Camera) => {
+    setSelectedScreenId(screenId);
+    setViewMode({ kind: "focus", screenId, returnCamera });
+  }, []);
+
+  const handleExitFocus = useCallback(() => {
+    setViewMode((prev) => {
+      if (prev.kind === "focus") {
+        setRestoredCamera(prev.returnCamera);
+      }
+      return { kind: "canvas" };
+    });
+  }, []);
+
+  const handleStepFocus = useCallback((screenId: string) => {
+    setSelectedScreenId(screenId);
+    setViewMode((prev) =>
+      prev.kind === "focus" ? { ...prev, screenId } : { kind: "focus", screenId, returnCamera: { x: 0, y: 0, zoom: 1 } },
+    );
+  }, []);
+
+  const focusedScreen =
+    viewMode.kind === "focus"
+      ? orderedScreens.find((s) => s.id === viewMode.screenId) ?? null
+      : null;
+
+  return (
+    <div
+      className={`lb-root ${theme === "dark" ? "lb-dark" : "lb-light"}`}
+      data-liveboard-root=""
+      data-liveboard-theme={theme}
+      data-liveboard-mode={viewMode.kind}
+    >
+      {loadState.kind === "loading" && (
+        <div className="lb-empty-state">
+          <p className="lb-empty-title">Loading Liveboard…</p>
+        </div>
+      )}
+
+      {loadState.kind === "error" && (
+        <div className="lb-empty-state">
+          <p className="lb-empty-title">Unable to load board</p>
+          <p className="lb-empty-body">{loadState.message}</p>
+          <button
+            type="button"
+            className="lb-btn"
+            onClick={() => void loadAll(activeBoardId)}
+          >
+            Try again
+          </button>
+        </div>
+      )}
+
+      {loadState.kind === "ready" && !snapshot && (
+        <div className="lb-empty-state" data-liveboard-empty="">
+          <h1 className="lb-empty-title">No boards yet</h1>
+          <p className="lb-empty-body">
+            Create a board and capture screens through the Liveboard CLI or HTTP API. They appear
+            here live as they arrive.
+          </p>
+          <pre className="lb-empty-code">
+            {`liveboard board create --name "My App"\nliveboard capture --board <id> --url http://localhost:3000`}
+          </pre>
+        </div>
+      )}
+
+      {loadState.kind === "ready" && snapshot && layout && (
+        <>
+          {viewMode.kind === "canvas" && (
+            <div className="lb-canvas-shell">
+              {sidebarOpen && (
+                <PagesSidebar
+                  boardName={snapshot.board.name}
+                  boardId={snapshot.board.id}
+                  boards={boards}
+                  entries={pageNavEntries}
+                  activePageId={resolvedPageId}
+                  canCreatePage={Boolean(host.createPage)}
+                  onSelectBoard={handleSelectBoard}
+                  onSelectPage={handleSelectPage}
+                  onJumpToSection={(sectionId) =>
+                    canvasHandleRef.current?.jumpToSection(sectionId)
+                  }
+                  onCreatePage={host.createPage ? handleCreatePage : undefined}
+                  onCollapse={() => setSidebarPref("closed")}
+                />
+              )}
+
+              <div className="lb-stage-wrap">
+                <header className="lb-hud-top" data-liveboard-toolbar="">
+                  <div className="lb-hud-group">
+                    {!sidebarOpen && (
+                      <>
+                        <button
+                          type="button"
+                          className="lb-icon-btn"
+                          data-sidebar-toggle=""
+                          aria-label="Show pages sidebar"
+                          title="Show pages ([)"
+                          onClick={handleToggleSidebar}
+                        >
+                          <PanelLeftOpen size={15} />
+                        </button>
+                        {boards.length > 1 ? (
+                          <select
+                            className="lb-select"
+                            aria-label="Select board"
+                            value={snapshot.board.id}
+                            onChange={(e) => handleSelectBoard(e.target.value)}
+                          >
+                            {boards.map((b) => (
+                              <option key={b.id} value={b.id}>
+                                {b.name}
+                              </option>
+                            ))}
+                          </select>
+                        ) : (
+                          <span className="lb-board-name" data-board-name="">
+                            {snapshot.board.name}
+                          </span>
+                        )}
+                        {hasMultiplePages && activePage && (
+                          <>
+                            <span className="lb-divider" aria-hidden="true" />
+                            <span className="lb-board-name" data-active-page-name="">
+                              {activePage.title}
+                            </span>
+                          </>
+                        )}
+                      </>
+                    )}
+                    {sidebarOpen && activePage && (
+                      <span className="lb-board-name" data-active-page-name="">
+                        {activePage.title}
+                      </span>
+                    )}
+                    <span className="lb-count-pill" data-screen-count="">
+                      {orderedScreens.length}{" "}
+                      {orderedScreens.length === 1 ? "screen" : "screens"}
+                    </span>
+                  </div>
+
+                  {layout.sections.length > 1 && (
+                    <nav className="lb-section-nav" aria-label="Sections">
+                      {layout.sections.map((s) => (
+                        <button
+                          key={s.section.id}
+                          type="button"
+                          className="lb-nav-pill"
+                          onClick={() => canvasHandleRef.current?.jumpToSection(s.section.id)}
+                        >
+                          {s.section.title}
+                        </button>
+                      ))}
+                    </nav>
+                  )}
+
+                  <div className="lb-hud-group">
+                    <div className="lb-btn-group">
+                      <button
+                        type="button"
+                        className="lb-icon-btn"
+                        aria-label="Zoom out"
+                        title="Zoom out (⌘-)"
+                        onClick={() => canvasHandleRef.current?.zoomOut()}
+                      >
+                        <Minus size={14} />
+                      </button>
+                      <span
+                        ref={zoomReadoutRef}
+                        className="lb-zoom-readout"
+                        data-zoom-readout=""
+                      >
+                        100%
+                      </span>
+                      <button
+                        type="button"
+                        className="lb-icon-btn"
+                        aria-label="Zoom in"
+                        title="Zoom in (⌘+)"
+                        onClick={() => canvasHandleRef.current?.zoomIn()}
+                      >
+                        <Plus size={14} />
+                      </button>
+                      <button
+                        type="button"
+                        className="lb-icon-btn"
+                        aria-label="Fit board"
+                        title="Fit page (⌘0)"
+                        data-fit-btn=""
+                        onClick={() => canvasHandleRef.current?.fitAll()}
+                      >
+                        <Maximize size={14} />
+                      </button>
+                    </div>
+
+                    {onThemeChange && (
+                      <button
+                        type="button"
+                        className="lb-icon-btn"
+                        data-theme-toggle=""
+                        aria-label={`Switch to ${theme === "dark" ? "light" : "dark"} mode`}
+                        title={`Switch to ${theme === "dark" ? "light" : "dark"} mode`}
+                        onClick={() => onThemeChange(theme === "dark" ? "light" : "dark")}
+                      >
+                        {theme === "dark" ? <Sun size={14} /> : <Moon size={14} />}
+                      </button>
+                    )}
+                  </div>
+                </header>
+
+                <CanvasView
+                  key={`${snapshot.board.id}:${resolvedPageId}`}
+                  layout={layout}
+                  annotationsByScreen={annotationsByScreen}
+                  activeTool={activeTool}
+                  drawColor={drawColor}
+                  showResolved={showResolved}
+                  host={host}
+                  selectedScreenId={selectedScreenId}
+                  initialCamera={restoredCamera}
+                  zoomReadoutRef={zoomReadoutRef}
+                  handleRef={canvasHandleRef}
+                  onSelectScreen={setSelectedScreenId}
+                  onFocusScreen={handleFocusScreen}
+                />
+
+                {orderedScreens.length === 0 && (
+                  <div className="lb-empty-state" data-page-empty="">
+                    <p className="lb-empty-title">{activePage?.title ?? "Empty page"}</p>
+                    <p className="lb-empty-body">
+                      Capture or upload screens to this page with{" "}
+                      <code>--page {resolvedPageId}</code>.
+                    </p>
+                  </div>
+                )}
+
+                {host.createAnnotation && (
+                  <ToolPill
+                    activeTool={activeTool}
+                    drawColor={drawColor}
+                    openCount={openCount}
+                    resolvedCount={resolvedCount}
+                    showResolved={showResolved}
+                    onSelectTool={setActiveTool}
+                    onSelectColor={setDrawColor}
+                    onToggleResolved={handleToggleResolved}
+                  />
+                )}
+              </div>
+            </div>
+          )}
+
+          {viewMode.kind === "focus" && focusedScreen && (
+            <>
+              <FocusView
+                screen={focusedScreen}
+                screens={orderedScreens}
+                annotations={annotationsByScreen.get(focusedScreen.id) ?? []}
+                activeTool={activeTool}
+                drawColor={drawColor}
+                showResolved={showResolved}
+                host={host}
+                onExit={handleExitFocus}
+                onStepScreen={handleStepFocus}
+                onResetTool={handleResetTool}
+              />
+              {host.createAnnotation && (
+                <ToolPill
+                  activeTool={activeTool}
+                  drawColor={drawColor}
+                  openCount={openCount}
+                  resolvedCount={resolvedCount}
+                  showResolved={showResolved}
+                  onSelectTool={setActiveTool}
+                  onSelectColor={setDrawColor}
+                  onToggleResolved={handleToggleResolved}
+                />
+              )}
+            </>
+          )}
+        </>
+      )}
+    </div>
+  );
+}

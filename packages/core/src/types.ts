@@ -1,0 +1,292 @@
+// Liveboard core types: explicit data model, zero implicit state machines.
+// Designed to conform to Plannotator Inbox's append-only record log + cursor-resumable SSE
+// model so standalone web, Plannotator Inbox, and Native Swift desktop all share one contract.
+
+export const LIVEBOARD_SCHEMA_VERSION = 1 as const;
+
+export type ThemeMode = "light" | "dark";
+
+export interface Point {
+  readonly x: number;
+  readonly y: number;
+}
+
+export interface Size {
+  readonly width: number;
+  readonly height: number;
+}
+
+export interface Rect {
+  readonly x: number;
+  readonly y: number;
+  readonly width: number;
+  readonly height: number;
+}
+
+/** Explicit camera transform in world space: screenPx = worldPx * zoom + offset. */
+export interface Camera {
+  readonly x: number;
+  readonly y: number;
+  readonly zoom: number;
+}
+
+/** Explicit top-level viewing mode: never inferred from booleans. */
+export type ViewMode =
+  | { readonly kind: "canvas" }
+  | {
+      readonly kind: "focus";
+      readonly screenId: string;
+      readonly returnCamera: Camera;
+    };
+
+/** Explicit active tool for canvas and focus interaction. */
+export type ActiveTool = "select" | "comment" | "draw" | "arrow" | "rect";
+
+// ---------------------------------------------------------------------------
+// Capture specification (Playwright-aligned, inspired by Live Maps)
+
+export type Locator =
+  | {
+      readonly kind: "role";
+      readonly role: string;
+      readonly name?: string;
+      readonly nth?: number;
+    }
+  | { readonly kind: "label"; readonly value: string; readonly nth?: number }
+  | { readonly kind: "text"; readonly value: string; readonly nth?: number }
+  | { readonly kind: "testid"; readonly value: string; readonly nth?: number }
+  | { readonly kind: "css"; readonly value: string; readonly nth?: number };
+
+export interface WaitCondition {
+  readonly gone?: boolean;
+  readonly selected?: boolean;
+  readonly checked?: boolean;
+  readonly expanded?: boolean;
+}
+
+export type CaptureStep =
+  | { readonly kind: "go"; readonly url: string }
+  | { readonly kind: "click"; readonly locator: Locator }
+  | { readonly kind: "hover"; readonly locator: Locator }
+  | { readonly kind: "fill"; readonly locator: Locator; readonly text: string }
+  | { readonly kind: "press"; readonly keys: string }
+  | {
+      readonly kind: "wait";
+      readonly locator: Locator;
+      readonly condition?: WaitCondition;
+    };
+
+export interface CaptureCookie {
+  readonly name: string;
+  readonly value: string;
+  readonly url?: string;
+  readonly domain?: string;
+  readonly path?: string;
+}
+
+export interface CaptureSpec {
+  readonly url: string;
+  readonly viewport?: Size;
+  readonly deviceScaleFactor?: number;
+  readonly colorScheme?: ThemeMode;
+  readonly fullPage?: boolean;
+  readonly cookies?: readonly CaptureCookie[];
+  readonly localStorage?: Readonly<Record<string, string>>;
+  readonly headers?: Readonly<Record<string, string>>;
+  readonly steps?: readonly CaptureStep[];
+  readonly settleMs?: number;
+}
+
+// ---------------------------------------------------------------------------
+// Domain entities (persisted as full snapshots in the append-only JSONL log)
+
+export interface Board {
+  readonly id: string;
+  readonly name: string;
+  readonly description: string | null;
+  /** Optional project path on disk (for Plannotator Inbox scoping). */
+  readonly projectPath: string | null;
+  /** Linked Inbox thread IDs referencing this board (like PR refs in thread headers). */
+  readonly threadIds: readonly string[];
+  /** Ordered list of Page IDs in this board (each Page is its own clean canvas). */
+  readonly pageOrder: readonly string[];
+  readonly sectionOrder: readonly string[];
+  readonly createdAt: string;
+  readonly updatedAt: string;
+  readonly archivedAt: string | null;
+}
+
+export interface Page {
+  readonly id: string;
+  readonly boardId: string;
+  readonly title: string;
+  readonly description: string | null;
+  readonly sectionOrder: readonly string[];
+  readonly createdAt: string;
+  readonly updatedAt: string;
+  readonly deletedAt: string | null;
+}
+
+export interface Section {
+  readonly id: string;
+  readonly boardId: string;
+  /** Page this section belongs to (null on legacy single-canvas records). */
+  readonly pageId: string | null;
+  readonly title: string;
+  readonly description: string | null;
+  /** Max artboards per row in this section before wrapping to a new row (default 4). */
+  readonly columns: number | null;
+  readonly screenOrder: readonly string[];
+  readonly createdAt: string;
+  readonly updatedAt: string;
+  readonly deletedAt: string | null;
+}
+
+export interface ScreenImage {
+  /** Content-addressed SHA-256 hex digest (stored at assets/<hash>.png). */
+  readonly hash: string;
+  /** Natural image pixel width (e.g. 2880 for a 2x 1440px capture). */
+  readonly naturalWidth: number;
+  /** Natural image pixel height. */
+  readonly naturalHeight: number;
+  /** Logical world display width on canvas (e.g. 1440). */
+  readonly width: number;
+  /** Logical world display height on canvas (e.g. 900). */
+  readonly height: number;
+  readonly contentType: "image/png" | "image/webp" | "image/jpeg";
+}
+
+export interface Screen {
+  readonly id: string;
+  readonly boardId: string;
+  readonly sectionId: string;
+  readonly title: string;
+  /** Live URL of this screen (for "Open live" and recapture), null for non-web uploads. */
+  readonly url: string | null;
+  /** Human-readable route or identifier (e.g. "/w/northwind/docs/plan.md"). */
+  readonly route: string | null;
+  /** Named state or persona label (e.g. "Signed in · Share dialog open"). */
+  readonly stateLabel: string | null;
+  readonly persona: string | null;
+  readonly theme: ThemeMode | null;
+  readonly commit: string | null;
+  readonly note: string | null;
+  /** Optional explicit world position; when null, the Paper-style layout engine places it. */
+  readonly position: Point | null;
+  readonly image: ScreenImage;
+  /** Stored capture recipe so any screen can be recaptured deterministically later. */
+  readonly captureSpec: CaptureSpec | null;
+  readonly capturedAt: string;
+  readonly createdAt: string;
+  readonly updatedAt: string;
+  readonly deletedAt: string | null;
+}
+
+// ---------------------------------------------------------------------------
+// Annotations & Markup (modeled up front in screen-local 0..1 coordinates for Slice 2)
+
+export interface AnnotationReply {
+  readonly id: string;
+  readonly author: string;
+  readonly body: string;
+  readonly createdAt: string;
+}
+
+export type MarkupElement =
+  | {
+      readonly id: string;
+      readonly kind: "freehand";
+      readonly color: string;
+      readonly strokeWidth: number;
+      /** Screen-local normalized coordinates (0..1 relative to screen width/height). */
+      readonly points: readonly Point[];
+    }
+  | {
+      readonly id: string;
+      readonly kind: "arrow";
+      readonly color: string;
+      readonly strokeWidth: number;
+      readonly from: Point;
+      readonly to: Point;
+    }
+  | {
+      readonly id: string;
+      readonly kind: "rect";
+      readonly color: string;
+      readonly strokeWidth: number;
+      readonly rect: Rect;
+    };
+
+export interface ScreenAnnotation {
+  readonly id: string;
+  readonly boardId: string;
+  readonly screenId: string;
+  readonly number: number;
+  /** Anchor point in screen-local normalized coordinates (0..1). */
+  readonly anchor: Point;
+  readonly author: string;
+  readonly body: string;
+  readonly markup: readonly MarkupElement[];
+  readonly replies: readonly AnnotationReply[];
+  readonly status: "open" | "resolved";
+  readonly createdAt: string;
+  readonly updatedAt: string;
+  readonly deletedAt: string | null;
+}
+
+// ---------------------------------------------------------------------------
+// Full hydrated board view (returned by GET /api/liveboard/boards/:id)
+
+export interface BoardSnapshot {
+  readonly seq: number;
+  readonly board: Board;
+  readonly pages: readonly Page[];
+  readonly sections: readonly Section[];
+  readonly screens: readonly Screen[];
+  readonly annotations: readonly ScreenAnnotation[];
+}
+
+export interface BoardSummary {
+  readonly id: string;
+  readonly name: string;
+  readonly description: string | null;
+  readonly projectPath: string | null;
+  readonly threadIds: readonly string[];
+  readonly pageCount: number;
+  readonly sectionCount: number;
+  readonly screenCount: number;
+  readonly openAnnotationCount: number;
+  readonly updatedAt: string;
+}
+
+// ---------------------------------------------------------------------------
+// Append-only JSONL record log + cursor-resumable SSE event contract
+// Matches Plannotator Inbox's single-writer JSONL log + monotonic seq cursor.
+
+export type LogRecordPayload =
+  | { readonly kind: "board"; readonly record: Board }
+  | { readonly kind: "page"; readonly record: Page }
+  | { readonly kind: "section"; readonly record: Section }
+  | { readonly kind: "screen"; readonly record: Screen }
+  | { readonly kind: "annotation"; readonly record: ScreenAnnotation };
+
+export interface LogRecord {
+  readonly v: typeof LIVEBOARD_SCHEMA_VERSION;
+  readonly seq: number;
+  readonly at: string;
+  readonly payload: LogRecordPayload;
+}
+
+export type LiveboardEvent = LogRecord;
+
+/** Discovery registry written to `<dataDir>/liveboard.json` (mirrors Inbox's `inbox.json`). */
+export interface LiveboardRegistry {
+  readonly v: typeof LIVEBOARD_SCHEMA_VERSION;
+  readonly pid: number;
+  readonly port: number;
+  readonly url: string;
+  readonly version: string;
+  readonly serverSession: string;
+  readonly startedAt: string;
+  readonly dataDir: string;
+}

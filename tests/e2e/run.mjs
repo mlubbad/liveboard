@@ -1,0 +1,665 @@
+// True End-to-End Verification Suite for Liveboard Slice 1.
+// Verifies against a real multi-page fixture app and real Chromium browser:
+// 1. Headless HTTP API creates board + sections + Playwright captures (multi-persona cookies,
+//    multi-step dialog open, dark theme) + raw PNG upload.
+// 2. Real DOM layout geometry: exact 80 px artboard gaps horizontally & vertically, section
+//    header left alignment with first artboard, light & dark ground colors.
+// 3. Real pan & zoom performance: frame timing during continuous pan/pinch-zoom AND
+//    strict assertion of 0 React re-renders during active gestures.
+// 4. Live SSE sync: new screen captured via API appears in open canvas without reload.
+// 5. Focus mode: double-click artboard -> centered screen, metadata, Open live href,
+//    ArrowRight stepping, Esc restores exact saved canvas camera.
+
+import assert from "node:assert/strict";
+import { createServer } from "node:http";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { chromium } from "playwright";
+import { readPngDimensions } from "../../packages/core/src/store.ts";
+import { resolveChromiumExecutable } from "../../packages/server/src/capture.ts";
+import { startLiveboardServer } from "../../packages/server/src/server.ts";
+
+const root = resolve(fileURLToPath(new URL("../..", import.meta.url)));
+const shotsDir = join(root, ".liveboard-e2e-shots");
+mkdirSync(shotsDir, { recursive: true });
+
+// ---------------------------------------------------------------------------
+// 1. Tiny real multi-page fixture app (signed-out, signed-in via cookie, interactive dialog)
+
+function startFixtureApp() {
+  const server = createServer((req, res) => {
+    const url = new URL(req.url ?? "/", "http://127.0.0.1");
+    const cookie = req.headers.cookie ?? "";
+    const signedIn = cookie.includes("fixture_user=alex");
+
+    const layout = (title, body) => `<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <title>${title}</title>
+  <style>
+    :root { color-scheme: light dark; }
+    body {
+      margin: 0; font-family: -apple-system, BlinkMacSystemFont, sans-serif;
+      background: #ffffff; color: #111827; padding: 48px; box-sizing: border-box;
+    }
+    @media (prefers-color-scheme: dark) {
+      body { background: #0f1117; color: #f3f4f6; }
+      .card { background: #1a1d27; border-color: #2c3140; }
+      dialog { background: #1a1d27; color: #f3f4f6; border-color: #363c4f; }
+    }
+    header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 32px; }
+    .card { border: 1px solid #e5e7eb; border-radius: 12px; padding: 24px; max-width: 720px; }
+    button { padding: 8px 16px; border-radius: 8px; border: 1px solid #d1d5db; background: #2563eb; color: #fff; font-weight: 600; cursor: pointer; }
+    dialog { border: 1px solid #d1d5db; border-radius: 12px; padding: 24px; width: 420px; }
+  </style>
+</head>
+<body>
+  ${body}
+</body>
+</html>`;
+
+    res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+    if (url.pathname === "/") {
+      if (signedIn) {
+        res.end(
+          layout(
+            "Home — Signed In",
+            `<header><h1>Welcome back, Alex</h1><span>Northwind Team</span></header>
+             <div class="card"><h2>Active Spaces</h2><p>8 waiting on you · 3 working now</p></div>`,
+          ),
+        );
+      } else {
+        res.end(
+          layout(
+            "Landing — Signed Out",
+            `<header><h1>Fixture App</h1><button>Sign in</button></header>
+             <div class="card"><h2>Review plans and designs together</h2><p>Public marketing front door.</p></div>`,
+          ),
+        );
+      }
+      return;
+    }
+
+    if (url.pathname === "/space/plan") {
+      res.end(
+        layout(
+          "Launch Plan",
+          `<header><h1>Launch Plan</h1><button id="share-btn" type="button">Share</button></header>
+           <div class="card"><p>Every screen captured cleanly from the running app.</p></div>
+           <dialog id="share-dialog" aria-label="Share space">
+             <h2>Share Launch Plan</h2>
+             <p>Anyone with the link can comment.</p>
+           </dialog>
+           <script>
+             document.getElementById('share-btn').addEventListener('click', () => {
+               document.getElementById('share-dialog').showModal();
+             });
+           </script>`,
+        ),
+      );
+      return;
+    }
+
+    if (url.pathname === "/settings") {
+      res.end(
+        layout(
+          "Team Settings",
+          `<header><h1>Team Settings</h1></header>
+           <div class="card"><h2>People</h2><p>Alex · Priya · Avery · Ben</p></div>`,
+        ),
+      );
+      return;
+    }
+
+    res.end(layout("Not Found", `<h1>404 Not Found</h1>`));
+  });
+
+  return new Promise((resolveListen) => {
+    server.listen(0, "127.0.0.1", () => {
+      const addr = server.address();
+      resolveListen({
+        url: `http://127.0.0.1:${addr.port}`,
+        close: () => new Promise((done) => server.close(() => done())),
+      });
+    });
+  });
+}
+
+async function api(base, method, path, body) {
+  const res = await fetch(`${base}${path}`, {
+    method,
+    headers: body !== undefined ? { "content-type": "application/json" } : undefined,
+    body: body !== undefined ? JSON.stringify(body) : undefined,
+  });
+  const data = await res.json();
+  assert.ok(res.ok, `${method} ${path} failed (${res.status}): ${JSON.stringify(data)}`);
+  return data;
+}
+
+const dataDir = mkdtempSync(join(tmpdir(), "liveboard-e2e-"));
+const fixture = await startFixtureApp();
+const liveboard = await startLiveboardServer({ dataDir, port: 0 });
+const executablePath = resolveChromiumExecutable();
+const browser = await chromium.launch({ headless: true, ...(executablePath ? { executablePath } : {}) });
+
+try {
+  console.log(`Liveboard E2E server: ${liveboard.url} | Fixture: ${fixture.url}`);
+
+  // 1. Verify registry file matches Plannotator Inbox contract
+  const registry = JSON.parse(readFileSync(liveboard.registryPath, "utf8"));
+  assert.equal(registry.v, 1);
+  assert.equal(registry.port, liveboard.port);
+  assert.ok(registry.serverSession.startsWith("lbs_"));
+  console.log("PASS 1/7: Discovery registry file matches contract");
+
+  // 2. Headless API: create board, two sections, capture 5 screens (including 2 rows in section 1)
+  const { board } = await api(liveboard.url, "POST", "/api/liveboard/boards", {
+    name: "Fixture App Map",
+    description: "Verified E2E board",
+    projectPath: root,
+    threadIds: ["msg_test_thread_1"],
+  });
+
+  const { section: secMain } = await api(
+    liveboard.url,
+    "POST",
+    `/api/liveboard/boards/${board.id}/sections`,
+    { title: "Core Screens", description: "Signed-out and signed-in views", columns: 2 },
+  );
+
+  const { section: secDialogs } = await api(
+    liveboard.url,
+    "POST",
+    `/api/liveboard/boards/${board.id}/sections`,
+    { title: "Dialogs & Dark", columns: 3 },
+  );
+
+  // Row 1 Col 1: Signed-out landing (1440x900)
+  const { screen: scrLanding } = await api(
+    liveboard.url,
+    "POST",
+    `/api/liveboard/boards/${board.id}/screens/capture`,
+    {
+      sectionId: secMain.id,
+      title: "Landing",
+      stateLabel: "Signed out",
+      persona: "Visitor",
+      commit: "abc1234567",
+      capture: { url: `${fixture.url}/`, viewport: { width: 1440, height: 900 } },
+    },
+  );
+
+  // Row 1 Col 2: Signed-in home via isolated cookie (1440x900)
+  const { screen: scrHome } = await api(
+    liveboard.url,
+    "POST",
+    `/api/liveboard/boards/${board.id}/screens/capture`,
+    {
+      sectionId: secMain.id,
+      title: "Home",
+      stateLabel: "Signed in",
+      persona: "Alex (Admin)",
+      commit: "abc1234567",
+      capture: {
+        url: `${fixture.url}/`,
+        viewport: { width: 1440, height: 900 },
+        cookies: [{ name: "fixture_user", value: "alex", url: fixture.url }],
+      },
+    },
+  );
+
+  // Row 2 Col 1: Plan page (1440x900) — tests vertical 80px row gap!
+  const { screen: scrPlan } = await api(
+    liveboard.url,
+    "POST",
+    `/api/liveboard/boards/${board.id}/screens/capture`,
+    {
+      sectionId: secMain.id,
+      title: "Launch Plan",
+      stateLabel: "Default",
+      note: "Primary document view",
+      commit: "abc1234567",
+      capture: { url: `${fixture.url}/space/plan`, viewport: { width: 1440, height: 900 } },
+    },
+  );
+
+  // Section 2 Col 1: Multi-step Share dialog open in dark mode!
+  const { screen: scrShareDialog } = await api(
+    liveboard.url,
+    "POST",
+    `/api/liveboard/boards/${board.id}/screens/capture`,
+    {
+      sectionId: secDialogs.id,
+      title: "Launch Plan — Share Dialog",
+      stateLabel: "Share open · Dark",
+      commit: "abc1234567",
+      capture: {
+        url: `${fixture.url}/space/plan`,
+        viewport: { width: 1440, height: 900 },
+        colorScheme: "dark",
+        steps: [
+          { kind: "click", locator: { kind: "role", role: "button", name: "Share" } },
+          { kind: "wait", locator: { kind: "role", role: "dialog" } },
+        ],
+      },
+    },
+  );
+
+  // Section 2 Col 2: Raw PNG upload of a real 390x844 mobile screenshot (simulating iOS/Swift upload!)
+  const mobileCap = await liveboard.capture.capture({
+    url: `${fixture.url}/`,
+    viewport: { width: 390, height: 844 },
+    deviceScaleFactor: 2,
+  });
+  const { screen: scrUpload } = await api(
+    liveboard.url,
+    "POST",
+    `/api/liveboard/boards/${board.id}/screens/upload`,
+    {
+      sectionId: secDialogs.id,
+      title: "Mobile Landing",
+      stateLabel: "390×844 · Raw PNG upload",
+      scale: 2,
+      imageBase64: mobileCap.buffer.toString("base64"),
+    },
+  );
+  assert.equal(scrUpload.image.width, 390);
+  assert.equal(scrUpload.image.height, 844);
+  console.log("PASS 2/7: Headless capture (cookies + steps + dark) and raw PNG upload work");
+
+  // 3. Open Liveboard in real Chromium and verify verifiable layout facts
+  const context = await browser.newContext({
+    viewport: { width: 1440, height: 900 },
+    colorScheme: "light",
+  });
+  const page = await context.newPage();
+  const pageErrors = [];
+  page.on("pageerror", (e) => pageErrors.push(e.message));
+
+  await page.goto(`${liveboard.url}/?board=${board.id}`, { waitUntil: "networkidle" });
+  await page.locator(`[data-artboard="${scrLanding.id}"]`).waitFor({ state: "visible" });
+  await page.locator(`[data-artboard="${scrUpload.id}"]`).waitFor({ state: "visible" });
+
+  // Measure real DOM bounding rects and zoom to verify exact 80 px gaps + section alignment!
+  const geometry = await page.evaluate(
+    ([id1, id2, id3, secId]) => {
+      const world = document.querySelector("[data-liveboard-world]");
+      const zoom = Number(world.dataset.cameraZoom);
+      const r1 = document.querySelector(`[data-artboard-frame="${id1}"]`).getBoundingClientRect();
+      const r2 = document.querySelector(`[data-artboard-frame="${id2}"]`).getBoundingClientRect();
+      const r3 = document.querySelector(`[data-artboard-frame="${id3}"]`).getBoundingClientRect();
+      const sh = document.querySelector(`[data-section-header="${secId}"]`).getBoundingClientRect();
+      return {
+        zoom,
+        horizGapWorld: (r2.left - r1.right) / zoom,
+        vertGapWorld: (r3.top - r1.bottom) / zoom,
+        headerLeftDeltaWorld: Math.abs(sh.left - r1.left) / zoom,
+        rowTopDeltaWorld: Math.abs(r2.top - r1.top) / zoom,
+      };
+    },
+    [scrLanding.id, scrHome.id, scrPlan.id, secMain.id],
+  );
+
+  assert.ok(
+    Math.abs(geometry.horizGapWorld - 80) < 0.5,
+    `Expected 80px horizontal gap, got ${geometry.horizGapWorld}`,
+  );
+  assert.ok(
+    Math.abs(geometry.vertGapWorld - 80) < 0.5,
+    `Expected 80px vertical gap, got ${geometry.vertGapWorld}`,
+  );
+  assert.ok(
+    geometry.headerLeftDeltaWorld < 0.5,
+    `Expected section header aligned with artboard left edge, delta=${geometry.headerLeftDeltaWorld}`,
+  );
+  assert.ok(
+    geometry.rowTopDeltaWorld < 0.5,
+    `Expected row artboards top-aligned, delta=${geometry.rowTopDeltaWorld}`,
+  );
+  console.log(
+    `PASS 3/7: Verified Paper geometry (hGap=${geometry.horizGapWorld.toFixed(2)}px, vGap=${geometry.vertGapWorld.toFixed(2)}px, headerAlign=${geometry.headerLeftDeltaWorld.toFixed(2)}px)`,
+  );
+
+  await page.screenshot({ path: join(shotsDir, "01-canvas-light.png") });
+
+  // 4. Verify light and dark canvas ground switch
+  const lightBg = await page.evaluate(() =>
+    getComputedStyle(document.querySelector("[data-liveboard-root]")).backgroundColor,
+  );
+  await page.locator("[data-theme-toggle]").click();
+  await page.waitForSelector('[data-liveboard-theme="dark"]');
+  const darkBg = await page.evaluate(() =>
+    getComputedStyle(document.querySelector("[data-liveboard-root]")).backgroundColor,
+  );
+  assert.notEqual(lightBg, darkBg, "Dark mode must change canvas ground color");
+  await page.screenshot({ path: join(shotsDir, "02-canvas-dark.png") });
+  // Switch back to light for rest of checks
+  await page.locator("[data-theme-toggle]").click();
+  await page.waitForSelector('[data-liveboard-theme="light"]');
+  console.log(`PASS 4/7: Verified light (${lightBg}) vs dark (${darkBg}) canvas ground`);
+
+  // 5. Verify 60+ fps pan & pinch-zoom performance AND literally ZERO React re-renders during gestures
+  const perf = await page.evaluate(async () => {
+    const canvas = document.querySelector("[data-liveboard-canvas]");
+    const world = document.querySelector("[data-liveboard-world]");
+    const beforeRenders = Number(canvas.dataset.renderCount);
+    const beforeX = Number(world.dataset.cameraX);
+    const beforeZoom = Number(world.dataset.cameraZoom);
+
+    const frameTimes = [];
+    let last = performance.now();
+
+    // Dispatch 30 continuous pan + zoom wheel frames via rAF
+    for (let i = 0; i < 30; i += 1) {
+      await new Promise((resolveFrame) =>
+        requestAnimationFrame((now) => {
+          frameTimes.push(now - last);
+          last = now;
+          const isZoom = i >= 15;
+          canvas.dispatchEvent(
+            new WheelEvent("wheel", {
+              deltaX: isZoom ? 0 : 28,
+              deltaY: isZoom ? -14 : 18,
+              ctrlKey: isZoom,
+              clientX: 720,
+              clientY: 450,
+              bubbles: true,
+              cancelable: true,
+            }),
+          );
+          resolveFrame();
+        }),
+      );
+    }
+    // Wait one more frame so final rAF transform applies
+    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+
+    const afterRenders = Number(canvas.dataset.renderCount);
+    const afterX = Number(world.dataset.cameraX);
+    const afterZoom = Number(world.dataset.cameraZoom);
+    const sorted = [...frameTimes.slice(1)].sort((a, b) => a - b);
+    const medianMs = sorted[Math.floor(sorted.length / 2)] ?? 0;
+
+    return { beforeRenders, afterRenders, beforeX, afterX, beforeZoom, afterZoom, medianMs };
+  });
+
+  assert.equal(
+    perf.afterRenders,
+    perf.beforeRenders,
+    `Expected 0 React re-renders during pan/zoom, got ${perf.afterRenders - perf.beforeRenders}`,
+  );
+  assert.notEqual(perf.afterX, perf.beforeX, "Camera X should have moved during pan");
+  assert.ok(perf.afterZoom > perf.beforeZoom, "Camera zoom should have increased during pinch-zoom");
+  assert.ok(
+    perf.medianMs < 25,
+    `Expected smooth frame budget (<25ms median in headless), got ${perf.medianMs.toFixed(1)}ms`,
+  );
+  console.log(
+    `PASS 5/7: Verified 0 React re-renders during 30 pan/zoom frames (median frame=${perf.medianMs.toFixed(1)}ms, zoom ${perf.beforeZoom}->${perf.afterZoom})`,
+  );
+
+  // 6. Verify live SSE updates appear in the open canvas without page reload
+  const { screen: scrSettings } = await api(
+    liveboard.url,
+    "POST",
+    `/api/liveboard/boards/${board.id}/screens/capture`,
+    {
+      sectionId: secMain.id,
+      title: "Team Settings",
+      stateLabel: "People tab",
+      commit: "abc1234567",
+      capture: { url: `${fixture.url}/settings`, viewport: { width: 1440, height: 900 } },
+    },
+  );
+  await page.locator(`[data-artboard="${scrSettings.id}"]`).waitFor({ state: "visible", timeout: 5000 });
+  const countText = await page.locator("[data-screen-count]").textContent();
+  assert.equal(countText?.trim(), "6 screens");
+  console.log("PASS 6/7: Live SSE delivered newly captured screen into open canvas with no reload");
+
+  // 7. Verify Fit button, Focus mode ("bring to front"), Open live link, arrow stepping, and Esc camera restore
+  await page.locator("[data-fit-btn]").click();
+  await page.waitForTimeout(340); // let 260ms Fit glide settle
+
+  const camBeforeFocus = await page.evaluate(() => {
+    const w = document.querySelector("[data-liveboard-world]");
+    return { x: Number(w.dataset.cameraX), y: Number(w.dataset.cameraY), zoom: Number(w.dataset.cameraZoom) };
+  });
+
+  await page.locator(`[data-artboard-frame="${scrPlan.id}"]`).dblclick();
+  await page.locator(`[data-liveboard-focus="${scrPlan.id}"]`).waitFor({ state: "visible" });
+  const openLiveHref = await page.locator("[data-focus-open-live]").getAttribute("href");
+  assert.equal(openLiveHref, `${fixture.url}/space/plan`);
+  await page.screenshot({ path: join(shotsDir, "03-focus-mode.png") });
+
+  // Step right to next screen via keyboard
+  await page.keyboard.press("ArrowRight");
+  await page.locator(`[data-liveboard-focus="${scrSettings.id}"]`).waitFor({ state: "visible" });
+
+  // Press Esc to return to exact saved canvas camera
+  await page.keyboard.press("Escape");
+  await page.locator("[data-liveboard-canvas]").waitFor({ state: "visible" });
+  const camAfterFocus = await page.evaluate(() => {
+    const w = document.querySelector("[data-liveboard-world]");
+    return { x: Number(w.dataset.cameraX), y: Number(w.dataset.cameraY), zoom: Number(w.dataset.cameraZoom) };
+  });
+  assert.equal(camAfterFocus.x, camBeforeFocus.x, "Canvas X should restore after Esc");
+  assert.equal(camAfterFocus.y, camBeforeFocus.y, "Canvas Y should restore after Esc");
+  assert.equal(camAfterFocus.zoom, camBeforeFocus.zoom, "Canvas zoom should restore after Esc");
+  console.log("PASS 7/10: Focus mode, Open live link, keyboard stepping, and Esc camera restore verified");
+
+  // 8. Slice 2: Place a Plannotator message bubble right in Canvas mode + reply
+  await page.locator('[data-tool-btn="comment"]').click();
+  const planFrameBox = await page.locator(`[data-artboard-frame="${scrPlan.id}"]`).boundingBox();
+  assert.ok(planFrameBox, "Plan artboard frame should have bounding box");
+  await page.mouse.click(
+    planFrameBox.x + planFrameBox.width * 0.45,
+    planFrameBox.y + planFrameBox.height * 0.35,
+  );
+  await page.locator("[data-bubble-draft-input]").waitFor({ state: "visible" });
+  await page.locator("[data-bubble-draft-input]").fill("Tighten spacing above Share button");
+  await page.locator("[data-bubble-draft-save]").click();
+  await page.locator('[data-bubble-number="1"]').waitFor({ state: "visible" });
+
+  // Post a human reply inside the open message bubble card
+  await page.locator("[data-bubble-reply-input]").fill("Matches our 8px grid");
+  await page.locator("[data-bubble-reply-send]").click();
+  await page.locator("[data-bubble-replies]").waitFor({ state: "visible" });
+  const replyContent = await page.locator("[data-bubble-replies]").textContent();
+  assert.ok(replyContent?.includes("Matches our 8px grid"), "Reply should render in bubble card");
+  // Close bubble popover + reset tool via Esc rungs
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Escape");
+  console.log("PASS 8/10: Message bubble comment + reply created right in Canvas mode");
+
+  // 9. Slice 2: Draw an arrow & freehand circle in Focus mode and verify they persist back on Canvas
+  await page.locator(`[data-artboard-frame="${scrPlan.id}"]`).dblclick();
+  await page.locator(`[data-liveboard-focus="${scrPlan.id}"]`).waitFor({ state: "visible" });
+  // Bubble #1 from Canvas mode is already visible in Focus mode — and clicking it opens its thread!
+  await page.locator('[data-bubble-number="1"]').waitFor({ state: "visible" });
+  await page.locator('[data-bubble-number="1"]').click();
+  await page.locator("[data-bubble-card]").waitFor({ state: "visible" });
+  await page.keyboard.press("Escape");
+
+  // Draw an arrow in coral red
+  await page.locator('[data-tool-btn="arrow"]').click();
+  await page.locator('[data-color-swatch="coral"]').click();
+  const focusOverlayBox = await page.locator(`[data-anno-overlay="${scrPlan.id}"]`).boundingBox();
+  assert.ok(focusOverlayBox, "Focus annotation overlay should have bounding box");
+  await page.mouse.move(
+    focusOverlayBox.x + focusOverlayBox.width * 0.68,
+    focusOverlayBox.y + focusOverlayBox.height * 0.28,
+  );
+  await page.mouse.down();
+  await page.mouse.move(
+    focusOverlayBox.x + focusOverlayBox.width * 0.88,
+    focusOverlayBox.y + focusOverlayBox.height * 0.1,
+    { steps: 8 },
+  );
+  await page.mouse.up();
+  await page.locator("[data-bubble-draft-input]").waitFor({ state: "visible" });
+  await page.locator("[data-bubble-draft-input]").fill("Make Share button secondary here");
+  await page.locator("[data-bubble-draft-save]").click();
+  await page.locator('[data-bubble-number="2"]').waitFor({ state: "visible" });
+
+  // Draw a freehand circle
+  await page.locator('[data-tool-btn="draw"]').click();
+  await page.locator('[data-color-swatch="amber"]').click();
+  const cx = focusOverlayBox.x + focusOverlayBox.width * 0.25;
+  const cy = focusOverlayBox.y + focusOverlayBox.height * 0.35;
+  await page.mouse.move(cx + 60, cy);
+  await page.mouse.down();
+  for (let step = 1; step <= 16; step += 1) {
+    const theta = (step / 16) * Math.PI * 2;
+    await page.mouse.move(cx + Math.cos(theta) * 60, cy + Math.sin(theta) * 38);
+  }
+  await page.mouse.up();
+  await page.locator("[data-bubble-draft-input]").waitFor({ state: "visible" });
+  await page.locator("[data-bubble-draft-input]").fill("Check card border contrast");
+  await page.locator("[data-bubble-draft-save]").click();
+  await page.locator('[data-bubble-number="3"]').waitFor({ state: "visible" });
+  await page.screenshot({ path: join(shotsDir, "04-focus-annotated.png") });
+
+  // Esc rung 1: close bubble card; Esc rung 2: exit draw tool to select; Esc rung 3: return to Canvas
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Escape");
+  await page.locator("[data-liveboard-canvas]").waitFor({ state: "visible" });
+  // All 3 bubbles exist on the Canvas artboard too!
+  await page.locator(`[data-artboard="${scrPlan.id}"] [data-bubble-number="3"]`).waitFor({ state: "visible" });
+  console.log("PASS 9/10: Arrow + freehand markup in Focus mode persisted cleanly back to Canvas mode");
+
+  // 10. Slice 2: Agent API read + composited full & cropped PNG export + agent reply & resolve over SSE
+  const annList = await api(
+    liveboard.url,
+    "GET",
+    `/api/liveboard/boards/${board.id}/annotations?status=open`,
+  );
+  assert.equal(annList.annotations.length, 3, "Agent should see 3 open annotations");
+  const arrowAnn = annList.annotations.find((a) => a.number === 2);
+  assert.ok(arrowAnn, "Annotation #2 (arrow) should exist");
+  assert.equal(arrowAnn.screen.title, "Launch Plan");
+  assert.equal(arrowAnn.markup[0].kind, "arrow");
+
+  // Fetch composited full PNG and cropped PNG from server
+  const fullRes = await fetch(`${liveboard.url}${arrowAnn.annotatedImageUrl}`);
+  assert.equal(fullRes.status, 200);
+  const fullPng = Buffer.from(await fullRes.arrayBuffer());
+  const fullDims = readPngDimensions(fullPng);
+  assert.ok(fullDims && fullDims.width >= 1440, `Expected full annotated PNG, got ${JSON.stringify(fullDims)}`);
+  const rawAsset = liveboard.store.readAsset(scrPlan.image.hash);
+  assert.notEqual(
+    fullPng.equals(rawAsset.buffer),
+    true,
+    "Composited annotated PNG must differ from raw unannotated PNG",
+  );
+  writeFileSync(join(shotsDir, "05-agent-composited-full.png"), fullPng);
+
+  const cropRes = await fetch(`${liveboard.url}${arrowAnn.cropImageUrl}`);
+  assert.equal(cropRes.status, 200);
+  const cropPng = Buffer.from(await cropRes.arrayBuffer());
+  const cropDims = readPngDimensions(cropPng);
+  assert.ok(
+    cropDims && cropDims.width < fullDims.width && cropDims.height < fullDims.height,
+    `Expected cropped PNG smaller than full screen, got ${JSON.stringify(cropDims)}`,
+  );
+  writeFileSync(join(shotsDir, "06-agent-composited-crop.png"), cropPng);
+
+  // Agent resolves annotation #2 via API -> open canvas count drops from 3 to 2 live via SSE!
+  await api(liveboard.url, "PATCH", `/api/liveboard/annotations/${arrowAnn.id}`, {
+    status: "resolved",
+  });
+  await page.waitForFunction(
+    () => document.querySelector("[data-open-annotations-count]")?.textContent?.trim() === "2",
+    { timeout: 5000 },
+  );
+  assert.deepEqual(pageErrors, [], `Unexpected page errors: ${pageErrors.join("; ")}`);
+  console.log(
+    `PASS 10/11: Agent API, composited PNG (${fullDims.width}×${fullDims.height}), crop PNG (${cropDims.width}×${cropDims.height}), and live SSE resolve verified`,
+  );
+
+  // 11. Separate Pages inside a board + collapsible Paper-style left sidebar + per-page camera memory
+  // Create two explicit Pages (page 1 inherits existing legacy sections; page 2 gets its own screen)
+  const { page: pageMain } = await api(
+    liveboard.url,
+    "POST",
+    `/api/liveboard/boards/${board.id}/pages`,
+    { title: "1 Main screens" },
+  );
+  const { page: pageSettings } = await api(
+    liveboard.url,
+    "POST",
+    `/api/liveboard/boards/${board.id}/pages`,
+    { title: "2 Settings & billing" },
+  );
+  const { screen: scrBilling } = await api(
+    liveboard.url,
+    "POST",
+    `/api/liveboard/boards/${board.id}/screens/capture`,
+    {
+      pageId: pageSettings.id,
+      sectionTitle: "Account",
+      title: "Billing",
+      stateLabel: "Owner",
+      capture: { url: `${fixture.url}/settings`, viewport: { width: 1440, height: 900 } },
+    },
+  );
+
+  // Sidebar automatically opens over SSE as soon as 2+ pages exist!
+  await page.locator("[data-liveboard-sidebar]").waitFor({ state: "visible" });
+  await page.locator(`[data-page-item="${pageMain.id}"]`).waitFor({ state: "visible" });
+  await page.locator(`[data-page-item="${pageSettings.id}"]`).waitFor({ state: "visible" });
+
+  // Remember Page 1 camera, zoom in slightly, switch to Page 2, verify Page 2 only has Billing
+  await page.locator("[data-liveboard-canvas]").hover();
+  await page.mouse.wheel(0, -180);
+  await page.waitForTimeout(80);
+  const camPage1 = await page.evaluate(() => {
+    const w = document.querySelector("[data-liveboard-world]");
+    return { x: Number(w.dataset.cameraX), y: Number(w.dataset.cameraY), zoom: Number(w.dataset.cameraZoom) };
+  });
+
+  await page.locator(`[data-page-item="${pageSettings.id}"]`).click();
+  await page.locator(`[data-artboard="${scrBilling.id}"]`).waitFor({ state: "visible" });
+  assert.equal(
+    await page.locator(`[data-artboard="${scrPlan.id}"]`).count(),
+    0,
+    "Page 2 canvas must NOT render Page 1 screens",
+  );
+
+  // Switch back to Page 1 -> exact saved camera restored!
+  await page.locator(`[data-page-item="${pageMain.id}"]`).click();
+  await page.locator(`[data-artboard="${scrPlan.id}"]`).waitFor({ state: "visible" });
+  const camPage1Restored = await page.evaluate(() => {
+    const w = document.querySelector("[data-liveboard-world]");
+    return { x: Number(w.dataset.cameraX), y: Number(w.dataset.cameraY), zoom: Number(w.dataset.cameraZoom) };
+  });
+  assert.equal(camPage1Restored.x, camPage1.x, "Page 1 camera X should restore on return");
+  assert.equal(camPage1Restored.y, camPage1.y, "Page 1 camera Y should restore on return");
+  assert.equal(camPage1Restored.zoom, camPage1.zoom, "Page 1 camera zoom should restore on return");
+
+  // Create a 3rd page directly from the sidebar + button
+  await page.locator("[data-add-page-btn]").click();
+  await page.locator("[data-add-page-input]").fill("3 Mobile flows");
+  await page.locator("[data-add-page-input]").press("Enter");
+  await page.locator("[data-page-empty]").waitFor({ state: "visible" });
+
+  // Collapse and re-expand sidebar cleanly
+  await page.locator("[data-sidebar-toggle]").click();
+  await page.locator("[data-liveboard-sidebar]").waitFor({ state: "hidden" });
+  await page.keyboard.press("[");
+  await page.locator("[data-liveboard-sidebar]").waitFor({ state: "visible" });
+
+  assert.deepEqual(pageErrors, [], `Unexpected page errors: ${pageErrors.join("; ")}`);
+  console.log("PASS 11/11: Separate Pages, collapsible sidebar, inline page creation, and per-page camera memory verified");
+
+  await context.close();
+  console.log(`\nALL 11/11 E2E CHECKS PASSED. Screenshots written to ${shotsDir}`);
+} finally {
+  await browser.close();
+  await liveboard.close();
+  await fixture.close();
+  rmSync(dataDir, { recursive: true, force: true });
+}

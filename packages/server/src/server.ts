@@ -1,0 +1,744 @@
+// Liveboard local HTTP + cursor-resumable SSE server.
+// Uses only standard `node:http` + `node:fs` + `node:path` + `node:crypto` so it runs cleanly
+// on Node 22+ and Bun, writes a Plannotator-Inbox-style `liveboard.json` registry file,
+// and serves the standalone web bundle + headless agent API + immutable hashed PNGs.
+
+import { randomBytes } from "node:crypto";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import { extname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import {
+  LIVEBOARD_SCHEMA_VERSION,
+  type CaptureSpec,
+  type LiveboardEvent,
+  type LiveboardRegistry,
+  type MarkupElement,
+  type Point,
+  type ThemeMode,
+} from "@liveboard/core";
+import { LiveboardStore, readPngDimensions } from "@liveboard/core/store";
+import { renderAnnotatedPng } from "./annotate-render.ts";
+import { CaptureEngine } from "./capture.ts";
+
+export const LIVEBOARD_VERSION = "0.1.0";
+const MAX_JSON_BODY_BYTES = 25 * 1024 * 1024; // 25 MiB (supports high-DPI base64 PNG uploads)
+const SSE_HEARTBEAT_MS = 20_000;
+
+const MIME_BY_EXT: Readonly<Record<string, string>> = {
+  ".html": "text/html; charset=utf-8",
+  ".js": "text/javascript; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".json": "application/json; charset=utf-8",
+  ".svg": "image/svg+xml",
+  ".png": "image/png",
+  ".webp": "image/webp",
+  ".jpg": "image/jpeg",
+  ".woff2": "font/woff2",
+};
+
+function sendJson(res: ServerResponse, status: number, body: unknown): void {
+  const payload = JSON.stringify(body);
+  res.writeHead(status, {
+    "content-type": "application/json; charset=utf-8",
+    "content-length": Buffer.byteLength(payload),
+    "cache-control": "no-store",
+  });
+  res.end(payload);
+}
+
+function sendError(res: ServerResponse, status: number, message: string): void {
+  sendJson(res, status, { error: message });
+}
+
+async function readJsonBody(req: IncomingMessage): Promise<Record<string, unknown>> {
+  const chunks: Buffer[] = [];
+  let total = 0;
+  for await (const chunk of req) {
+    const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+    total += buf.length;
+    if (total > MAX_JSON_BODY_BYTES) {
+      throw new HttpError(413, "Request body too large.");
+    }
+    chunks.push(buf);
+  }
+  const raw = Buffer.concat(chunks).toString("utf8").trim();
+  if (!raw) return {};
+  try {
+    const parsed = JSON.parse(raw);
+    if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
+      throw new HttpError(400, "JSON body must be an object.");
+    }
+    return parsed as Record<string, unknown>;
+  } catch (err) {
+    if (err instanceof HttpError) throw err;
+    throw new HttpError(400, "Invalid JSON body.");
+  }
+}
+
+class HttpError extends Error {
+  readonly status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+  }
+}
+
+function formatSseFrame(event: LiveboardEvent): string {
+  return `id: ${event.seq}\nevent: ${event.payload.kind}\ndata: ${JSON.stringify(event)}\n\n`;
+}
+
+export interface LiveboardServerOptions {
+  readonly dataDir: string;
+  readonly host?: string;
+  readonly port?: number;
+  readonly webDistDir?: string;
+  readonly chromiumPath?: string;
+}
+
+export interface RunningLiveboardServer {
+  readonly server: Server;
+  readonly store: LiveboardStore;
+  readonly capture: CaptureEngine;
+  readonly registry: LiveboardRegistry;
+  readonly registryPath: string;
+  readonly url: string;
+  readonly port: number;
+  close(): Promise<void>;
+}
+
+const DEFAULT_WEB_DIST = resolve(fileURLToPath(new URL("../web/dist", import.meta.url)));
+
+export async function startLiveboardServer(
+  options: LiveboardServerOptions,
+): Promise<RunningLiveboardServer> {
+  const host = options.host ?? "127.0.0.1";
+  const requestedPort = options.port ?? 47910;
+  const webDistDir = options.webDistDir ?? DEFAULT_WEB_DIST;
+  const store = new LiveboardStore(options.dataDir);
+  const capture = new CaptureEngine({ executablePath: options.chromiumPath });
+  const serverSession = `lbs_${randomBytes(12).toString("hex")}`;
+  const sseClients = new Set<ServerResponse>();
+
+  const heartbeat = setInterval(() => {
+    for (const res of sseClients) {
+      try {
+        res.write(": ping\n\n");
+      } catch {
+        sseClients.delete(res);
+      }
+    }
+  }, SSE_HEARTBEAT_MS);
+  heartbeat.unref();
+
+  const unsubscribeStore = store.subscribe((event) => {
+    const frame = formatSseFrame(event);
+    for (const res of sseClients) {
+      try {
+        res.write(frame);
+      } catch {
+        sseClients.delete(res);
+      }
+    }
+  });
+
+  const handleRequest = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
+    const method = req.method ?? "GET";
+    const parsedUrl = new URL(req.url ?? "/", `http://${req.headers.host ?? "127.0.0.1"}`);
+    const pathname = parsedUrl.pathname;
+
+    // Local dev CORS support for Vite dev server
+    if (req.headers.origin) {
+      res.setHeader("access-control-allow-origin", req.headers.origin);
+      res.setHeader("access-control-allow-methods", "GET,POST,PATCH,DELETE,OPTIONS");
+      res.setHeader("access-control-allow-headers", "content-type");
+    }
+    if (method === "OPTIONS") {
+      res.writeHead(204);
+      res.end();
+      return;
+    }
+
+    // Health
+    if (method === "GET" && pathname === "/api/liveboard/health") {
+      sendJson(res, 200, {
+        ok: true,
+        version: LIVEBOARD_VERSION,
+        seq: store.currentSeq(),
+        serverSession,
+        dataDir: store.dataDir,
+      });
+      return;
+    }
+
+    // Cursor-resumable SSE stream (matches Plannotator Inbox + Swift EventStream.swift)
+    if (method === "GET" && pathname === "/api/liveboard/events") {
+      const cursorParam =
+        parsedUrl.searchParams.get("cursor") ?? (req.headers["last-event-id"] as string | undefined);
+      const afterSeq = cursorParam ? Math.max(0, Number.parseInt(cursorParam, 10) || 0) : 0;
+
+      res.writeHead(200, {
+        "content-type": "text/event-stream; charset=utf-8",
+        "cache-control": "no-cache, no-transform",
+        connection: "keep-alive",
+      });
+      res.write(`event: ready\ndata: ${JSON.stringify({ seq: store.currentSeq(), serverSession })}\n\n`);
+
+      if (cursorParam !== null && cursorParam !== undefined) {
+        for (const entry of store.eventsSince(afterSeq)) {
+          res.write(formatSseFrame(entry));
+        }
+      }
+
+      sseClients.add(res);
+      req.on("close", () => {
+        sseClients.delete(res);
+      });
+      return;
+    }
+
+    // Immutable hashed asset serving
+    const assetMatch = /^\/api\/liveboard\/assets\/([a-f0-9]{64})(?:\.(?:png|webp|jpg))?$/u.exec(
+      pathname,
+    );
+    if (method === "GET" && assetMatch) {
+      const found = store.readAsset(assetMatch[1]!);
+      if (!found) {
+        sendError(res, 404, "Asset not found.");
+        return;
+      }
+      res.writeHead(200, {
+        "content-type": found.contentType,
+        "content-length": found.buffer.length,
+        "cache-control": "public, max-age=31536000, immutable",
+      });
+      res.end(found.buffer);
+      return;
+    }
+
+    // Boards collection
+    if (pathname === "/api/liveboard/boards") {
+      if (method === "GET") {
+        sendJson(res, 200, { seq: store.currentSeq(), boards: store.listBoards() });
+        return;
+      }
+      if (method === "POST") {
+        const body = await readJsonBody(req);
+        if (typeof body.name !== "string" || body.name.trim() === "") {
+          throw new HttpError(400, "Field 'name' is required.");
+        }
+        const board = store.createBoard({
+          id: typeof body.id === "string" ? body.id : undefined,
+          name: body.name,
+          description: typeof body.description === "string" ? body.description : null,
+          projectPath: typeof body.projectPath === "string" ? body.projectPath : null,
+          threadIds: Array.isArray(body.threadIds)
+            ? body.threadIds.filter((t): t is string => typeof t === "string")
+            : undefined,
+        });
+        sendJson(res, 201, { seq: store.currentSeq(), board });
+        return;
+      }
+    }
+
+    // Single board
+    const boardMatch = /^\/api\/liveboard\/boards\/([^/]+)$/u.exec(pathname);
+    if (boardMatch) {
+      const boardId = decodeURIComponent(boardMatch[1]!);
+      if (method === "GET") {
+        const snapshot = store.getBoardSnapshot(boardId);
+        if (!snapshot) {
+          sendError(res, 404, `Board "${boardId}" not found.`);
+          return;
+        }
+        sendJson(res, 200, snapshot);
+        return;
+      }
+      if (method === "PATCH") {
+        const body = await readJsonBody(req);
+        const board = store.updateBoard(boardId, {
+          name: typeof body.name === "string" ? body.name : undefined,
+          description:
+            typeof body.description === "string" || body.description === null
+              ? body.description
+              : undefined,
+          projectPath:
+            typeof body.projectPath === "string" || body.projectPath === null
+              ? body.projectPath
+              : undefined,
+          threadIds: Array.isArray(body.threadIds)
+            ? body.threadIds.filter((t): t is string => typeof t === "string")
+            : undefined,
+          pageOrder: Array.isArray(body.pageOrder)
+            ? body.pageOrder.filter((p): p is string => typeof p === "string")
+            : undefined,
+          sectionOrder: Array.isArray(body.sectionOrder)
+            ? body.sectionOrder.filter((s): s is string => typeof s === "string")
+            : undefined,
+        });
+        sendJson(res, 200, { seq: store.currentSeq(), board });
+        return;
+      }
+    }
+
+    // Pages (Paper-style separate canvases inside a board)
+    const createPageMatch = /^\/api\/liveboard\/boards\/([^/]+)\/pages$/u.exec(pathname);
+    if (createPageMatch && method === "POST") {
+      const boardId = decodeURIComponent(createPageMatch[1]!);
+      const body = await readJsonBody(req);
+      if (typeof body.title !== "string" || body.title.trim() === "") {
+        throw new HttpError(400, "Field 'title' is required.");
+      }
+      const page = store.createPage({
+        id: typeof body.id === "string" ? body.id : undefined,
+        boardId,
+        title: body.title,
+        description: typeof body.description === "string" ? body.description : null,
+      });
+      sendJson(res, 201, { seq: store.currentSeq(), page });
+      return;
+    }
+
+    const singlePageMatch = /^\/api\/liveboard\/pages\/([^/]+)$/u.exec(pathname);
+    if (singlePageMatch) {
+      const pageId = decodeURIComponent(singlePageMatch[1]!);
+      if (method === "PATCH") {
+        const body = await readJsonBody(req);
+        const page = store.updatePage(pageId, {
+          title: typeof body.title === "string" ? body.title : undefined,
+          description:
+            typeof body.description === "string" || body.description === null
+              ? body.description
+              : undefined,
+          sectionOrder: Array.isArray(body.sectionOrder)
+            ? body.sectionOrder.filter((s): s is string => typeof s === "string")
+            : undefined,
+        });
+        sendJson(res, 200, { seq: store.currentSeq(), page });
+        return;
+      }
+      if (method === "DELETE") {
+        const page = store.deletePage(pageId);
+        sendJson(res, 200, { seq: store.currentSeq(), page });
+        return;
+      }
+    }
+
+    // Sections
+    const sectionMatch = /^\/api\/liveboard\/boards\/([^/]+)\/sections$/u.exec(pathname);
+    if (sectionMatch && method === "POST") {
+      const boardId = decodeURIComponent(sectionMatch[1]!);
+      const body = await readJsonBody(req);
+      if (typeof body.title !== "string" || body.title.trim() === "") {
+        throw new HttpError(400, "Field 'title' is required.");
+      }
+      const section = store.createSection({
+        id: typeof body.id === "string" ? body.id : undefined,
+        boardId,
+        pageId: typeof body.pageId === "string" ? body.pageId : undefined,
+        pageTitle: typeof body.pageTitle === "string" ? body.pageTitle : undefined,
+        title: body.title,
+        description: typeof body.description === "string" ? body.description : null,
+        columns: typeof body.columns === "number" ? body.columns : null,
+      });
+      sendJson(res, 201, { seq: store.currentSeq(), section });
+      return;
+    }
+
+    // Capture screen via headless Playwright
+    const captureMatch = /^\/api\/liveboard\/boards\/([^/]+)\/screens\/capture$/u.exec(pathname);
+    if (captureMatch && method === "POST") {
+      const boardId = decodeURIComponent(captureMatch[1]!);
+      const body = await readJsonBody(req);
+      const spec = (body.capture ?? body) as Partial<CaptureSpec>;
+      if (typeof spec.url !== "string" || !/^https?:\/\//u.test(spec.url)) {
+        throw new HttpError(400, "A valid http(s) 'url' is required for capture.");
+      }
+
+      const pageId = typeof body.pageId === "string" && body.pageId.trim() !== "" ? body.pageId.trim() : undefined;
+      const pageTitle = typeof body.pageTitle === "string" && body.pageTitle.trim() !== "" ? body.pageTitle.trim() : undefined;
+      const sectionId =
+        typeof body.sectionId === "string" && body.sectionId.trim() !== ""
+          ? body.sectionId.trim()
+          : typeof body.sectionTitle === "string" && body.sectionTitle.trim() !== ""
+            ? store.createSection({ boardId, pageId, pageTitle, title: body.sectionTitle }).id
+            : store.ensureDefaultSection(boardId, "Screens", { pageId, pageTitle }).id;
+
+      const captured = await capture.capture(spec as CaptureSpec);
+      const hash = store.putAsset(captured.buffer, "png");
+      const parsedTargetUrl = new URL(captured.finalUrl);
+
+      const screen = store.upsertScreen({
+        id: typeof body.id === "string" ? body.id : undefined,
+        boardId,
+        sectionId,
+        title:
+          typeof body.title === "string" && body.title.trim() !== ""
+            ? body.title
+            : captured.pageTitle || parsedTargetUrl.pathname,
+        url: captured.finalUrl,
+        route:
+          typeof body.route === "string"
+            ? body.route
+            : `${parsedTargetUrl.pathname}${parsedTargetUrl.search}`,
+        stateLabel: typeof body.stateLabel === "string" ? body.stateLabel : null,
+        persona: typeof body.persona === "string" ? body.persona : null,
+        theme:
+          body.theme === "light" || body.theme === "dark"
+            ? (body.theme as ThemeMode)
+            : (spec.colorScheme ?? null),
+        commit: typeof body.commit === "string" ? body.commit : null,
+        note: typeof body.note === "string" ? body.note : null,
+        position: isPoint(body.position) ? body.position : null,
+        image: {
+          hash,
+          naturalWidth: captured.naturalWidth,
+          naturalHeight: captured.naturalHeight,
+          width: captured.width,
+          height: captured.height,
+          contentType: "image/png",
+        },
+        captureSpec: spec as CaptureSpec,
+      });
+
+      sendJson(res, 201, { seq: store.currentSeq(), screen });
+      return;
+    }
+
+    // Upload raw image (for Swift/macOS, iOS, Android, or external Playwright scripts)
+    const uploadMatch = /^\/api\/liveboard\/boards\/([^/]+)\/screens\/upload$/u.exec(pathname);
+    if (uploadMatch && method === "POST") {
+      const boardId = decodeURIComponent(uploadMatch[1]!);
+      const body = await readJsonBody(req);
+      if (typeof body.imageBase64 !== "string" || body.imageBase64.trim() === "") {
+        throw new HttpError(400, "Field 'imageBase64' is required.");
+      }
+      const cleanB64 = body.imageBase64.replace(/^data:image\/[a-z]+;base64,/iu, "");
+      const buffer = Buffer.from(cleanB64, "base64");
+      if (buffer.length === 0) {
+        throw new HttpError(400, "Empty image payload.");
+      }
+
+      const pageId = typeof body.pageId === "string" && body.pageId.trim() !== "" ? body.pageId.trim() : undefined;
+      const pageTitle = typeof body.pageTitle === "string" && body.pageTitle.trim() !== "" ? body.pageTitle.trim() : undefined;
+      const sectionId =
+        typeof body.sectionId === "string" && body.sectionId.trim() !== ""
+          ? body.sectionId.trim()
+          : typeof body.sectionTitle === "string" && body.sectionTitle.trim() !== ""
+            ? store.createSection({ boardId, pageId, pageTitle, title: body.sectionTitle }).id
+            : store.ensureDefaultSection(boardId, "Screens", { pageId, pageTitle }).id;
+
+      const dims = readPngDimensions(buffer);
+      const scale = typeof body.scale === "number" && body.scale > 0 ? body.scale : 1;
+      const naturalWidth =
+        dims?.width ?? (typeof body.naturalWidth === "number" ? body.naturalWidth : 1440);
+      const naturalHeight =
+        dims?.height ?? (typeof body.naturalHeight === "number" ? body.naturalHeight : 900);
+      const width =
+        typeof body.width === "number" && body.width > 0
+          ? body.width
+          : Math.round(naturalWidth / scale);
+      const height =
+        typeof body.height === "number" && body.height > 0
+          ? body.height
+          : Math.round(naturalHeight / scale);
+
+      const hash = store.putAsset(buffer, "png");
+      const screen = store.upsertScreen({
+        id: typeof body.id === "string" ? body.id : undefined,
+        boardId,
+        sectionId,
+        title: typeof body.title === "string" ? body.title : "Uploaded screen",
+        url: typeof body.url === "string" ? body.url : null,
+        route: typeof body.route === "string" ? body.route : null,
+        stateLabel: typeof body.stateLabel === "string" ? body.stateLabel : null,
+        persona: typeof body.persona === "string" ? body.persona : null,
+        theme:
+          body.theme === "light" || body.theme === "dark" ? (body.theme as ThemeMode) : null,
+        commit: typeof body.commit === "string" ? body.commit : null,
+        note: typeof body.note === "string" ? body.note : null,
+        position: isPoint(body.position) ? body.position : null,
+        image: {
+          hash,
+          naturalWidth,
+          naturalHeight,
+          width,
+          height,
+          contentType: "image/png",
+        },
+        captureSpec: null,
+      });
+
+      sendJson(res, 201, { seq: store.currentSeq(), screen });
+      return;
+    }
+
+    // Delete screen
+    const screenMatch = /^\/api\/liveboard\/screens\/([^/]+)$/u.exec(pathname);
+    if (screenMatch && method === "DELETE") {
+      const screenId = decodeURIComponent(screenMatch[1]!);
+      const screen = store.deleteScreen(screenId);
+      sendJson(res, 200, { seq: store.currentSeq(), screen });
+      return;
+    }
+
+    // List board annotations (agent-ready payload with screen metadata + composited PNG URLs)
+    const boardAnnsMatch = /^\/api\/liveboard\/boards\/([^/]+)\/annotations$/u.exec(pathname);
+    if (boardAnnsMatch && method === "GET") {
+      const boardId = decodeURIComponent(boardAnnsMatch[1]!);
+      const snapshot = store.getBoardSnapshot(boardId);
+      if (!snapshot) {
+        sendError(res, 404, `Board "${boardId}" not found.`);
+        return;
+      }
+      const statusParam = parsedUrl.searchParams.get("status");
+      const statusFilter =
+        statusParam === "open" || statusParam === "resolved" ? statusParam : undefined;
+      const screenIdFilter = parsedUrl.searchParams.get("screenId") ?? undefined;
+      const screensById = new Map(snapshot.screens.map((s) => [s.id, s]));
+      const items = store
+        .listAnnotations(boardId, { screenId: screenIdFilter, status: statusFilter })
+        .map((ann) => {
+          const sc = screensById.get(ann.screenId);
+          return {
+            ...ann,
+            screen: sc
+              ? {
+                  id: sc.id,
+                  title: sc.title,
+                  url: sc.url,
+                  route: sc.route,
+                  stateLabel: sc.stateLabel,
+                  persona: sc.persona,
+                  theme: sc.theme,
+                  commit: sc.commit,
+                  width: sc.image.width,
+                  height: sc.image.height,
+                }
+              : null,
+            annotatedImageUrl: `/api/liveboard/screens/${encodeURIComponent(ann.screenId)}/annotated.png`,
+            cropImageUrl: `/api/liveboard/screens/${encodeURIComponent(ann.screenId)}/annotated.png?annotationId=${encodeURIComponent(ann.id)}&crop=1`,
+          };
+        });
+      sendJson(res, 200, { seq: store.currentSeq(), boardId, annotations: items });
+      return;
+    }
+
+    // Create screen annotation (message bubble + optional vector markup)
+    const createAnnMatch =
+      /^\/api\/liveboard\/boards\/([^/]+)\/screens\/([^/]+)\/annotations$/u.exec(pathname);
+    if (createAnnMatch && method === "POST") {
+      const boardId = decodeURIComponent(createAnnMatch[1]!);
+      const screenId = decodeURIComponent(createAnnMatch[2]!);
+      const body = await readJsonBody(req);
+      if (!isPoint(body.anchor)) {
+        throw new HttpError(400, "Field 'anchor' ({ x, y } in 0..1) is required.");
+      }
+      const markup = Array.isArray(body.markup) ? (body.markup as MarkupElement[]) : [];
+      const text = typeof body.body === "string" ? body.body.trim() : "";
+      if (!text && markup.length === 0) {
+        throw new HttpError(400, "Provide comment text ('body') or at least one markup element.");
+      }
+      const annotation = store.createAnnotation({
+        id: typeof body.id === "string" ? body.id : undefined,
+        boardId,
+        screenId,
+        anchor: body.anchor,
+        author: typeof body.author === "string" ? body.author : undefined,
+        body: text,
+        markup,
+      });
+      sendJson(res, 201, { seq: store.currentSeq(), annotation });
+      return;
+    }
+
+    // Reply to annotation thread
+    const replyAnnMatch = /^\/api\/liveboard\/annotations\/([^/]+)\/replies$/u.exec(pathname);
+    if (replyAnnMatch && method === "POST") {
+      const annotationId = decodeURIComponent(replyAnnMatch[1]!);
+      const body = await readJsonBody(req);
+      if (typeof body.body !== "string" || body.body.trim() === "") {
+        throw new HttpError(400, "Field 'body' is required.");
+      }
+      const annotation = store.replyAnnotation(annotationId, {
+        author: typeof body.author === "string" ? body.author : undefined,
+        body: body.body,
+      });
+      sendJson(res, 201, { seq: store.currentSeq(), annotation });
+      return;
+    }
+
+    // Update or delete annotation
+    const annMatch = /^\/api\/liveboard\/annotations\/([^/]+)$/u.exec(pathname);
+    if (annMatch) {
+      const annotationId = decodeURIComponent(annMatch[1]!);
+      if (method === "PATCH") {
+        const body = await readJsonBody(req);
+        const status =
+          body.status === "open" || body.status === "resolved" ? body.status : undefined;
+        const text = typeof body.body === "string" ? body.body : undefined;
+        const annotation = store.updateAnnotation(annotationId, { status, body: text });
+        sendJson(res, 200, { seq: store.currentSeq(), annotation });
+        return;
+      }
+      if (method === "DELETE") {
+        const annotation = store.deleteAnnotation(annotationId);
+        sendJson(res, 200, { seq: store.currentSeq(), annotation });
+        return;
+      }
+    }
+
+    // Composited PNG with drawings + numbered Plannotator bubbles baked onto the screenshot
+    const annotatedPngMatch = /^\/api\/liveboard\/screens\/([^/]+)\/annotated\.png$/u.exec(
+      pathname,
+    );
+    if (annotatedPngMatch && method === "GET") {
+      const screenId = decodeURIComponent(annotatedPngMatch[1]!);
+      const screen = store.getScreen(screenId);
+      if (!screen) {
+        sendError(res, 404, `Screen "${screenId}" not found.`);
+        return;
+      }
+      const asset = store.readAsset(screen.image.hash);
+      if (!asset) {
+        sendError(res, 404, "Underlying screen image not found.");
+        return;
+      }
+      const includeResolved = parsedUrl.searchParams.get("includeResolved") === "1";
+      const annIdParam = parsedUrl.searchParams.get("annotationId");
+      const crop = parsedUrl.searchParams.get("crop") === "1";
+      const allAnns = store.listAnnotations(screen.boardId, { screenId });
+      const filteredAnns = annIdParam
+        ? allAnns.filter((a) => a.id === annIdParam)
+        : includeResolved
+          ? allAnns
+          : allAnns.filter((a) => a.status === "open");
+
+      const png = await renderAnnotatedPng({
+        capture,
+        cacheDir: join(store.dataDir, "rendered"),
+        imageBuffer: asset.buffer,
+        screen,
+        annotations: filteredAnns,
+        cropAnnotationId: crop && annIdParam ? annIdParam : null,
+      });
+
+      res.writeHead(200, {
+        "content-type": "image/png",
+        "content-length": png.length,
+        "cache-control": "no-cache",
+      });
+      res.end(png);
+      return;
+    }
+
+    // Static web bundle (standalone Liveboard UI)
+    if (method === "GET" && !pathname.startsWith("/api/")) {
+      const rel = pathname === "/" ? "index.html" : pathname.replace(/^\/+/u, "");
+      const candidate = resolve(webDistDir, rel);
+      const safeFile =
+        candidate.startsWith(webDistDir) && existsSync(candidate) && !candidate.endsWith("/")
+          ? candidate
+          : join(webDistDir, "index.html");
+
+      if (existsSync(safeFile)) {
+        const content = readFileSync(safeFile);
+        const ext = extname(safeFile).toLowerCase();
+        res.writeHead(200, {
+          "content-type": MIME_BY_EXT[ext] ?? "application/octet-stream",
+          "content-length": content.length,
+          "cache-control":
+            ext === ".html" ? "no-cache, must-revalidate" : "public, max-age=31536000, immutable",
+        });
+        res.end(content);
+        return;
+      }
+
+      res.writeHead(200, { "content-type": "text/plain; charset=utf-8" });
+      res.end("Liveboard API is running. Run `pnpm build:web` to build the standalone UI.");
+      return;
+    }
+
+    sendError(res, 404, `Not found: ${method} ${pathname}`);
+  };
+
+  const server = createServer((req, res) => {
+    void handleRequest(req, res).catch((err) => {
+      if (res.headersSent) return;
+      if (err instanceof HttpError) {
+        sendError(res, err.status, err.message);
+        return;
+      }
+      const message = err instanceof Error ? err.message : String(err);
+      const status = /not found/iu.test(message) ? 404 : /already exists/iu.test(message) ? 409 : 500;
+      sendError(res, status, message);
+    });
+  });
+
+  await new Promise<void>((resolveListen, rejectListen) => {
+    server.once("error", rejectListen);
+    server.listen(requestedPort, host, () => {
+      server.off("error", rejectListen);
+      resolveListen();
+    });
+  });
+
+  const addr = server.address();
+  const actualPort = typeof addr === "object" && addr ? addr.port : requestedPort;
+  const url = `http://${host}:${actualPort}`;
+  const registryPath = join(store.dataDir, "liveboard.json");
+
+  const registry: LiveboardRegistry = {
+    v: LIVEBOARD_SCHEMA_VERSION,
+    pid: process.pid,
+    port: actualPort,
+    url,
+    version: LIVEBOARD_VERSION,
+    serverSession,
+    startedAt: new Date().toISOString(),
+    dataDir: store.dataDir,
+  };
+  writeFileSync(registryPath, `${JSON.stringify(registry, null, 2)}\n`, "utf8");
+
+  return {
+    server,
+    store,
+    capture,
+    registry,
+    registryPath,
+    url,
+    port: actualPort,
+    async close() {
+      clearInterval(heartbeat);
+      unsubscribeStore();
+      for (const client of sseClients) {
+        try {
+          client.end();
+        } catch {
+          // ignore
+        }
+      }
+      sseClients.clear();
+      await capture.close();
+      await new Promise<void>((done) => server.close(() => done()));
+      try {
+        // Only remove registry if it still points to this server session.
+        if (existsSync(registryPath)) {
+          const current = JSON.parse(readFileSync(registryPath, "utf8")) as Partial<LiveboardRegistry>;
+          if (current.serverSession === serverSession) rmSync(registryPath, { force: true });
+        }
+      } catch {
+        // ignore cleanup race
+      }
+    },
+  };
+}
+
+function isPoint(value: unknown): value is Point {
+  return (
+    value !== null &&
+    typeof value === "object" &&
+    typeof (value as Point).x === "number" &&
+    typeof (value as Point).y === "number"
+  );
+}

@@ -1,0 +1,30 @@
+{
+  "name": "@liveboard/core",
+  "version": "0.1.0",
+  "description": "Core schema, Paper-style per-page layout engine, append-only JSONL store, and host-neutral contract for Liveboard.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/plannotator/liveboard.git",
+    "directory": "packages/core"
+  },
+  "homepage": "https://github.com/plannotator/liveboard#readme",
+  "bugs": {
+    "url": "https://github.com/plannotator/liveboard/issues"
+  },
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "files": [
+    "src"
+  ],
+  "exports": {
+    ".": "./src/index.ts",
+    "./store": "./src/store.ts"
+  },
+  "scripts": {
+    "build": "tsc --noEmit",
+    "typecheck": "tsc --noEmit"
+  }
+}

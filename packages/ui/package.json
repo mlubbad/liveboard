@@ -1,0 +1,41 @@
+{
+  "name": "@liveboard/ui",
+  "version": "0.1.0",
+  "description": "Host-neutral React UI for Liveboard: 60 fps Paper-style canvas, Pages sidebar, Focus mode, and Plannotator-style visual annotations.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/plannotator/liveboard.git",
+    "directory": "packages/ui"
+  },
+  "homepage": "https://github.com/plannotator/liveboard#readme",
+  "bugs": {
+    "url": "https://github.com/plannotator/liveboard/issues"
+  },
+  "type": "module",
+  "files": [
+    "src"
+  ],
+  "exports": {
+    ".": "./src/index.ts",
+    "./styles.css": "./src/liveboard.css"
+  },
+  "scripts": {
+    "build": "tsc --noEmit",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@liveboard/core": "workspace:*",
+    "lucide-react": "^0.487.0"
+  },
+  "peerDependencies": {
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0"
+  },
+  "devDependencies": {
+    "@types/react": "^19.1.0",
+    "@types/react-dom": "^19.1.0",
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0"
+  }
+}

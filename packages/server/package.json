@@ -1,0 +1,51 @@
+{
+  "name": "@liveboard/server",
+  "version": "0.1.0",
+  "description": "Standalone Liveboard HTTP/SSE server, headless Playwright capture engine, annotated PNG renderer, CLI, and web app.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/plannotator/liveboard.git",
+    "directory": "packages/server"
+  },
+  "homepage": "https://github.com/plannotator/liveboard#readme",
+  "bugs": {
+    "url": "https://github.com/plannotator/liveboard/issues"
+  },
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "files": [
+    "src",
+    "web/dist"
+  ],
+  "bin": {
+    "liveboard": "./src/cli.ts"
+  },
+  "exports": {
+    ".": "./src/server.ts",
+    "./capture": "./src/capture.ts",
+    "./annotate-render": "./src/annotate-render.ts"
+  },
+  "scripts": {
+    "build": "vite build --config web/vite.config.ts",
+    "build:web": "vite build --config web/vite.config.ts",
+    "dev": "vite --config web/vite.config.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@liveboard/core": "workspace:*",
+    "@liveboard/ui": "workspace:*",
+    "lucide-react": "^0.487.0",
+    "playwright": "^1.51.0",
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0"
+  },
+  "devDependencies": {
+    "@types/react": "^19.1.0",
+    "@types/react-dom": "^19.1.0",
+    "@vitejs/plugin-react": "^4.3.4",
+    "vite": "^6.2.0"
+  }
+}
