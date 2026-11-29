@@ -2,6 +2,8 @@
 // Just like Plannotator's ShapeHost, LiveboardSurface never calls fetch, EventSource,
 // WebSocket, location, document.cookie, or localStorage directly — the host injects this seam.
 import type {
+  AgentConnectionsStatus,
+  AgentHarnessId,
   BoardSnapshot,
   BoardSummary,
   LiveboardEvent,
@@ -65,4 +67,11 @@ export interface LiveboardHost {
   subscribeActivity?(listener: (active: readonly ScreenActivity[]) => void): () => void;
   /** Re-run a screen's saved captureSpec in place without moving it or deleting annotations. */
   recaptureScreen?(screenId: string): Promise<Screen>;
+  /** Inspect local agent MCP connection status (for the "Connect your agent" modal). */
+  getAgentConnections?(): Promise<AgentConnectionsStatus>;
+  /** One-click auto-install Liveboard MCP for a local agent harness. */
+  installAgentMcp?(
+    agentId: AgentHarnessId,
+    transport?: "stdio" | "http",
+  ): Promise<AgentConnectionsStatus>;
 }

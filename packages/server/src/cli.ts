@@ -5,7 +5,11 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import type { LiveboardRegistry } from "@liveboard/core";
 import { createHttpMcpBackend, serveLiveboardStdio } from "./mcp.ts";
-import { installLiveboardMcp, type SupportedAgent } from "./mcp-install.ts";
+import {
+  ALL_INSTALLABLE_AGENTS,
+  installLiveboardMcp,
+  type SupportedAgent,
+} from "./mcp-install.ts";
 import { startLiveboardServer } from "./server.ts";
 
 function parseFlags(args: string[]): { positional: string[]; flags: Record<string, string | boolean> } {
@@ -142,8 +146,8 @@ async function main(): Promise<void> {
   if (cmd === "mcp") {
     if (sub === "install") {
       const agentRaw = strFlag(flags, "agent") ?? "auto";
-      const validAgents: SupportedAgent[] = ["claude", "codex", "cursor", "antigravity"];
-      const agents: SupportedAgent[] | "auto" =
+      const validAgents = ALL_INSTALLABLE_AGENTS;
+      const agents: readonly SupportedAgent[] | "auto" =
         agentRaw === "auto" || agentRaw === "all"
           ? agentRaw === "all"
             ? validAgents

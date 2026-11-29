@@ -147,6 +147,44 @@ export interface ScreenActivity {
   readonly startedAt: string;
 }
 
+/** Supported local agent harnesses for one-click MCP auto-install and status inspection. */
+export type AgentHarnessId =
+  | "claude"
+  | "codex"
+  | "cursor"
+  | "opencode"
+  | "antigravity"
+  | "pi"
+  | "gemini"
+  | "vscode"
+  | "windsurf"
+  | "qwen"
+  | "zed"
+  | "kiro"
+  | "other";
+
+export interface AgentConnectionInfo {
+  readonly id: AgentHarnessId;
+  readonly label: string;
+  readonly description: string;
+  readonly detected: boolean;
+  readonly connected: boolean;
+  readonly canAutoInstall: boolean;
+  readonly configPath: string | null;
+  readonly manualLabel: string;
+  readonly manualSnippet: string;
+  readonly deepLinkUrl?: string | null;
+  readonly note?: string;
+}
+
+export interface AgentConnectionsStatus {
+  readonly serverUrl: string;
+  readonly mcpUrl: string;
+  readonly stdioCommand: readonly string[];
+  readonly connectPrompt: string;
+  readonly agents: readonly AgentConnectionInfo[];
+}
+
 export interface Section {
   readonly id: string;
   readonly boardId: string;

@@ -2,6 +2,8 @@
 // All HTTP, EventSource, and URL handling lives here — never inside @liveboard/ui.
 
 import type {
+  AgentConnectionsStatus,
+  AgentHarnessId,
   BoardSnapshot,
   BoardSummary,
   CreateAnnotationInput,
@@ -208,6 +210,26 @@ export function createStandaloneHost(baseUrl = ""): LiveboardHost {
       if (!res.ok) throw new Error(`Failed to refresh screen (HTTP ${res.status})`);
       const data = (await res.json()) as { screen: Screen };
       return data.screen;
+    },
+
+    async getAgentConnections(): Promise<AgentConnectionsStatus> {
+      const res = await fetch(`${prefix}/api/liveboard/mcp/status`);
+      if (!res.ok) throw new Error(`Failed to load agent status (HTTP ${res.status})`);
+      return (await res.json()) as AgentConnectionsStatus;
+    },
+
+    async installAgentMcp(
+      agentId: AgentHarnessId,
+      transport: "stdio" | "http" = "stdio",
+    ): Promise<AgentConnectionsStatus> {
+      const res = await fetch(`${prefix}/api/liveboard/mcp/install`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ agentId, transport }),
+      });
+      if (!res.ok) throw new Error(`Failed to install MCP for ${agentId} (HTTP ${res.status})`);
+      const data = (await res.json()) as { status: AgentConnectionsStatus };
+      return data.status;
     },
   };
 }

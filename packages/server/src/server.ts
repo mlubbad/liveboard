@@ -24,6 +24,12 @@ import { LiveboardStore, readPngDimensions } from "@liveboard/core/store";
 import { renderAnnotatedPng } from "./annotate-render.ts";
 import { CaptureEngine } from "./capture.ts";
 import { createLiveboardMcpHttpHandler, type LiveboardMcpBackend } from "./mcp.ts";
+import {
+  ALL_INSTALLABLE_AGENTS,
+  inspectLiveboardAgentConnections,
+  installLiveboardMcp,
+  type SupportedAgent,
+} from "./mcp-install.ts";
 
 export const LIVEBOARD_VERSION = "0.1.0";
 const MAX_JSON_BODY_BYTES = 25 * 1024 * 1024; // 25 MiB (supports high-DPI base64 PNG uploads)
@@ -98,6 +104,8 @@ export interface LiveboardServerOptions {
   readonly port?: number;
   readonly webDistDir?: string;
   readonly chromiumPath?: string;
+  /** Override home directory for MCP agent detection/install (used by E2E tests). */
+  readonly mcpHomeDir?: string;
 }
 
 export interface RunningLiveboardServer {
@@ -126,6 +134,7 @@ export async function startLiveboardServer(
   const sseClients = new Set<ServerResponse>();
   let viewerFocus: ViewerFocus | null = null;
   const activeScreens = new Map<string, ScreenActivity>();
+  let serverUrl = `http://${host}:${requestedPort}`;
 
   const broadcastRaw = (eventName: string, data: unknown) => {
     const frame = `event: ${eventName}\ndata: ${JSON.stringify(data)}\n\n`;
@@ -482,6 +491,42 @@ export async function startLiveboardServer(
     // Ephemeral live screen activity (automatic working indicators during capture/refresh)
     if (method === "GET" && pathname === "/api/liveboard/activity") {
       sendJson(res, 200, { activeScreens: [...activeScreens.values()] });
+      return;
+    }
+
+    // Local agent MCP connection status & one-click auto-install (for "Connect your agent" modal)
+    if (method === "GET" && pathname === "/api/liveboard/mcp/status") {
+      const status = inspectLiveboardAgentConnections({
+        serverUrl,
+        mcpUrl: `${serverUrl}/mcp`,
+        dataDir: store.dataDir,
+        homeDir: options.mcpHomeDir,
+      });
+      sendJson(res, 200, status);
+      return;
+    }
+
+    if (method === "POST" && pathname === "/api/liveboard/mcp/install") {
+      const body = await readJsonBody(req);
+      const agentId = typeof body.agentId === "string" ? body.agentId.trim().toLowerCase() : "";
+      if (!ALL_INSTALLABLE_AGENTS.includes(agentId as SupportedAgent)) {
+        throw new HttpError(400, `Unsupported or non-auto-installable agent "${agentId}".`);
+      }
+      const transport = body.transport === "http" ? "http" : "stdio";
+      const results = installLiveboardMcp({
+        agents: [agentId as SupportedAgent],
+        transport,
+        httpUrl: `${serverUrl}/mcp`,
+        dataDir: store.dataDir,
+        homeDir: options.mcpHomeDir,
+      });
+      const status = inspectLiveboardAgentConnections({
+        serverUrl,
+        mcpUrl: `${serverUrl}/mcp`,
+        dataDir: store.dataDir,
+        homeDir: options.mcpHomeDir,
+      });
+      sendJson(res, 200, { results, status });
       return;
     }
 
@@ -981,6 +1026,7 @@ export async function startLiveboardServer(
   const addr = server.address();
   const actualPort = typeof addr === "object" && addr ? addr.port : requestedPort;
   const url = `http://${host}:${actualPort}`;
+  serverUrl = url;
   const registryPath = join(store.dataDir, "liveboard.json");
 
   const registry: LiveboardRegistry = {

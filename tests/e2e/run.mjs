@@ -140,8 +140,16 @@ async function api(base, method, path, body) {
 }
 
 const dataDir = mkdtempSync(join(tmpdir(), "liveboard-e2e-"));
+const fakeMcpHome = mkdtempSync(join(tmpdir(), "liveboard-e2e-home-"));
+mkdirSync(join(fakeMcpHome, ".claude"), { recursive: true });
+mkdirSync(join(fakeMcpHome, ".codex"), { recursive: true });
+mkdirSync(join(fakeMcpHome, ".cursor"), { recursive: true });
+mkdirSync(join(fakeMcpHome, ".config", "opencode"), { recursive: true });
+writeFileSync(join(fakeMcpHome, ".claude.json"), JSON.stringify({ mcpServers: {} }, null, 2));
+writeFileSync(join(fakeMcpHome, ".codex", "config.toml"), `model = "o3"\n`);
+
 const fixture = await startFixtureApp();
-const liveboard = await startLiveboardServer({ dataDir, port: 0 });
+const liveboard = await startLiveboardServer({ dataDir, port: 0, mcpHomeDir: fakeMcpHome });
 const executablePath = resolveChromiumExecutable();
 const browser = await chromium.launch({ headless: true, ...(executablePath ? { executablePath } : {}) });
 
@@ -692,13 +700,49 @@ try {
     "In-place recapture must preserve all existing comment bubbles",
   );
   assert.deepEqual(pageErrors, [], `Unexpected page errors: ${pageErrors.join("; ")}`);
-  console.log("PASS 12/12: Live viewer focus, sidebar page dividers, and one-click in-place recapture verified");
+  console.log("PASS 12/13: Live viewer focus, sidebar page dividers, and one-click in-place recapture verified");
+
+  // 13. Connect your agent modal: one-click MCP auto-install, live connected badges, manual setup & copy prompt
+  await page.locator("[data-connect-agents-btn]").click();
+  await page.locator("[data-connect-modal]").waitFor({ state: "visible" });
+  for (const agentId of ["claude", "codex", "cursor", "opencode", "antigravity", "pi", "vscode", "other"]) {
+    await page.locator(`[data-agent-tab="${agentId}"]`).waitFor({ state: "visible" });
+  }
+
+  // Click "Add to Claude" -> updates temp ~/.claude.json and lights up live connected status!
+  await page.locator('[data-agent-install-btn="claude"]').click();
+  await page.locator('[data-agent-connected="claude"]').waitFor({ state: "visible" });
+  await page.locator("[data-agent-installed-status]").waitFor({ state: "visible" });
+  const installedClaude = JSON.parse(readFileSync(join(fakeMcpHome, ".claude.json"), "utf8"));
+  assert.ok(installedClaude.mcpServers.liveboard, "One-click Add to Claude must write ~/.claude.json");
+
+  // Switch to Codex tab, click "Add to Codex" -> updates temp ~/.codex/config.toml!
+  await page.locator('[data-agent-tab="codex"]').click();
+  await page.locator('[data-agent-install-btn="codex"]').click();
+  await page.locator('[data-agent-connected="codex"]').waitFor({ state: "visible" });
+  const installedCodex = readFileSync(join(fakeMcpHome, ".codex", "config.toml"), "utf8");
+  assert.ok(installedCodex.includes("[mcp_servers.liveboard]"), "One-click Add to Codex must write config.toml");
+
+  // Expand "Or, install manually" and click Copy connect prompt
+  await page.locator("[data-manual-toggle]").click();
+  await page.locator("[data-manual-body]").waitFor({ state: "visible" });
+  await page.locator("[data-copy-connect-prompt]").click();
+
+  // Close via Done and verify sidebar badge shows 2 connected agents!
+  await page.locator("[data-connect-done]").click();
+  await page.locator("[data-connect-modal]").waitFor({ state: "hidden" });
+  const connectedBadge = await page.locator("[data-connected-agents-count]").textContent();
+  assert.equal(connectedBadge?.trim(), "2", "Sidebar connect button should display 2 connected agents");
+
+  assert.deepEqual(pageErrors, [], `Unexpected page errors: ${pageErrors.join("; ")}`);
+  console.log("PASS 13/13: Connect your agent modal, one-click Claude/Codex MCP install, manual view, and connected count verified");
 
   await context.close();
-  console.log(`\nALL 12/12 E2E CHECKS PASSED. Screenshots written to ${shotsDir}`);
+  console.log(`\nALL 13/13 E2E CHECKS PASSED. Screenshots written to ${shotsDir}`);
 } finally {
   await browser.close();
   await liveboard.close();
   await fixture.close();
   rmSync(dataDir, { recursive: true, force: true });
+  rmSync(fakeMcpHome, { recursive: true, force: true });
 }

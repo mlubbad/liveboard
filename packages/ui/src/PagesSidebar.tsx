@@ -8,9 +8,11 @@ import {
   Map as MapIcon,
   MessageCircle,
   PanelLeftClose,
+  Plug,
   Plus,
 } from "lucide-react";
 import { isDividerPage, type BoardSummary, type Page, type Section } from "@liveboard/core";
+import { AgentIcon } from "./AgentIcons";
 
 export interface PageNavEntry {
   readonly page: Page;
@@ -35,6 +37,8 @@ export function PagesSidebar({
   onSelectPage,
   onJumpToSection,
   onCreatePage,
+  onOpenConnectAgents,
+  connectedAgentCount = 0,
   onCollapse,
 }: {
   boardName: string;
@@ -47,6 +51,8 @@ export function PagesSidebar({
   onSelectPage: (pageId: string) => void;
   onJumpToSection: (sectionId: string) => void;
   onCreatePage?: (title: string) => Promise<void>;
+  onOpenConnectAgents?: () => void;
+  connectedAgentCount?: number;
   onCollapse: () => void;
 }) {
   const [addState, setAddState] = useState<AddPageState>({ kind: "idle" });
@@ -233,6 +239,32 @@ export function PagesSidebar({
           );
         })}
       </nav>
+
+      {onOpenConnectAgents && (
+        <div className="lb-sidebar-foot">
+          <button
+            type="button"
+            className="lb-sidebar-connect-btn"
+            data-connect-agents-btn=""
+            onClick={onOpenConnectAgents}
+          >
+            <span className="lb-sidebar-connect-icons" aria-hidden="true">
+              {connectedAgentCount > 0 ? (
+                <AgentIcon agent="claude" size={14} />
+              ) : (
+                <Plug size={14} />
+              )}
+            </span>
+            <span className="lb-sidebar-connect-label">Connect agents</span>
+            {connectedAgentCount > 0 && (
+              <span className="lb-sidebar-connect-pill" data-connected-agents-count="">
+                <span className="lb-sidebar-connect-dot" aria-hidden="true" />
+                {connectedAgentCount}
+              </span>
+            )}
+          </button>
+        </div>
+      )}
     </aside>
   );
 }

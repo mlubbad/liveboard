@@ -3,7 +3,7 @@
 // Explicit LoadState and ViewMode discriminated unions — no implicit state machines.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Maximize, Minus, Moon, PanelLeftOpen, Plus, Sun } from "lucide-react";
+import { Maximize, Minus, Moon, PanelLeftOpen, Plug, Plus, Sun } from "lucide-react";
 import {
   DEFAULT_PAGE_ID,
   isDividerPage,
@@ -11,6 +11,7 @@ import {
   orderedSectionsForPage,
   resolveBoardPages,
   type ActiveTool,
+  type AgentConnectionsStatus,
   type BoardSnapshot,
   type BoardSummary,
   type Camera,
@@ -22,6 +23,7 @@ import {
   type ViewMode,
 } from "@liveboard/core";
 import { allOrderedScreens, CanvasView, type CanvasHandle } from "./CanvasView";
+import { ConnectAgentsModal } from "./ConnectAgentsModal";
 import { FocusView } from "./FocusView";
 import { PagesSidebar, type PageNavEntry } from "./PagesSidebar";
 import { MARKUP_COLORS, ToolPill } from "./ToolPill";
@@ -107,6 +109,8 @@ export function LiveboardSurface({
   const [selectedScreenId, setSelectedScreenId] = useState<string | null>(null);
   const [restoredCamera, setRestoredCamera] = useState<Camera | null>(null);
   const [activeActivities, setActiveActivities] = useState<readonly ScreenActivity[]>([]);
+  const [connectOpen, setConnectOpen] = useState(false);
+  const [connectedAgentCount, setConnectedAgentCount] = useState(0);
 
   const canvasHandleRef = useRef<CanvasHandle | null>(null);
   const zoomReadoutRef = useRef<HTMLSpanElement | null>(null);
@@ -115,9 +119,33 @@ export function LiveboardSurface({
   const pagesCountRef = useRef<number>(0);
   const cameraByPageRef = useRef<Map<string, Camera>>(new Map());
 
+  const handleAgentStatusUpdated = useCallback((status: AgentConnectionsStatus) => {
+    setConnectedAgentCount(status.agents.filter((a) => a.connected).length);
+  }, []);
+
+  // Hydrate initial connected agent badge count without blocking board load.
+  useEffect(() => {
+    if (!host.getAgentConnections) return;
+    let cancelled = false;
+    void host
+      .getAgentConnections()
+      .then((status) => {
+        if (!cancelled) {
+          setConnectedAgentCount(status.agents.filter((a) => a.connected).length);
+        }
+      })
+      .catch(() => {
+        // Ignore badge hydration errors; modal shows full status/retry on open.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [host]);
+
   // Keyboard tool shortcuts (V/C/D/A/R) and Esc-to-select in Canvas mode.
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
+      if (connectOpen) return;
       if (event.metaKey || event.ctrlKey || event.altKey) return;
       const target = event.target as HTMLElement | null;
       if (
@@ -143,7 +171,7 @@ export function LiveboardSurface({
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [activeTool, viewMode.kind]);
+  }, [activeTool, connectOpen, viewMode.kind]);
 
   useEffect(() => {
     if (boardId && boardId !== activeBoardIdRef.current) {
@@ -454,9 +482,20 @@ export function LiveboardSurface({
         <div className="lb-empty-state" data-liveboard-empty="">
           <h1 className="lb-empty-title">No boards yet</h1>
           <p className="lb-empty-body">
-            Create a board and capture screens through the Liveboard CLI or HTTP API. They appear
-            here live as they arrive.
+            Connect your coding agent to capture screens automatically, or create a board via the
+            Liveboard CLI. Screens appear here live as they arrive.
           </p>
+          {host.getAgentConnections && (
+            <button
+              type="button"
+              className="lb-btn lb-btn-primary lb-empty-connect-btn"
+              data-connect-agents-btn=""
+              onClick={() => setConnectOpen(true)}
+            >
+              <Plug size={14} />
+              <span>Connect your agent</span>
+            </button>
+          )}
           <pre className="lb-empty-code">
             {`liveboard board create --name "My App"\nliveboard capture --board <id> --url http://localhost:3000`}
           </pre>
@@ -481,6 +520,10 @@ export function LiveboardSurface({
                     canvasHandleRef.current?.jumpToSection(sectionId)
                   }
                   onCreatePage={host.createPage ? handleCreatePage : undefined}
+                  onOpenConnectAgents={
+                    host.getAgentConnections ? () => setConnectOpen(true) : undefined
+                  }
+                  connectedAgentCount={connectedAgentCount}
                   onCollapse={() => setSidebarPref("closed")}
                 />
               )}
@@ -555,6 +598,23 @@ export function LiveboardSurface({
                   )}
 
                   <div className="lb-hud-group">
+                    {!sidebarOpen && host.getAgentConnections && (
+                      <button
+                        type="button"
+                        className="lb-hud-connect-btn"
+                        data-connect-agents-btn=""
+                        onClick={() => setConnectOpen(true)}
+                      >
+                        <Plug size={13} />
+                        <span>Connect agents</span>
+                        {connectedAgentCount > 0 && (
+                          <span className="lb-sidebar-connect-pill" data-connected-agents-count="">
+                            <span className="lb-sidebar-connect-dot" aria-hidden="true" />
+                            {connectedAgentCount}
+                          </span>
+                        )}
+                      </button>
+                    )}
                     <div className="lb-btn-group">
                       <button
                         type="button"
@@ -681,6 +741,13 @@ export function LiveboardSurface({
             </>
           )}
         </>
+      )}
+      {connectOpen && host.getAgentConnections && (
+        <ConnectAgentsModal
+          host={host}
+          onClose={() => setConnectOpen(false)}
+          onStatusUpdated={handleAgentStatusUpdated}
+        />
       )}
     </div>
   );

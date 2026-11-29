@@ -20,7 +20,10 @@ import {
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { readPngDimensions } from "../packages/core/src/store.ts";
 import { LIVEBOARD_MCP_TOOLS } from "../packages/server/src/mcp.ts";
-import { installLiveboardMcp } from "../packages/server/src/mcp-install.ts";
+import {
+  inspectLiveboardAgentConnections,
+  installLiveboardMcp,
+} from "../packages/server/src/mcp-install.ts";
 import { startLiveboardServer } from "../packages/server/src/server.ts";
 
 const root = resolve(fileURLToPath(new URL("..", import.meta.url)));
@@ -309,13 +312,17 @@ try {
   console.log("PASS 4/5: Real child-process stdio transport (liveboard mcp) verified with clean stdout");
 
   // -------------------------------------------------------------------------
-  // 5. Zero-friction MCP auto-installer across Claude, Codex, Cursor, Antigravity
+  // 5. Zero-friction MCP auto-installer & live status inspection across all supported agents
   const fakeHome = mkdtempSync(join(tmpdir(), "liveboard-mcp-install-"));
   try {
     mkdirSync(join(fakeHome, ".claude"), { recursive: true });
     mkdirSync(join(fakeHome, ".codex"), { recursive: true });
     mkdirSync(join(fakeHome, ".cursor"), { recursive: true });
     mkdirSync(join(fakeHome, ".gemini"), { recursive: true });
+    mkdirSync(join(fakeHome, ".gemini", "antigravity-cli"), { recursive: true });
+    mkdirSync(join(fakeHome, ".config", "opencode"), { recursive: true });
+    mkdirSync(join(fakeHome, ".pi", "agent"), { recursive: true });
+    mkdirSync(join(fakeHome, ".config", "zed"), { recursive: true });
     writeFileSync(
       join(fakeHome, ".claude.json"),
       JSON.stringify({ mcpServers: { existing: { command: "echo" } } }, null, 2),
@@ -326,18 +333,47 @@ try {
     );
     writeFileSync(join(fakeHome, ".cursor", "mcp.json"), `{"mcpServers":{}}\n`);
     writeFileSync(join(fakeHome, ".gemini", "settings.json"), `{"theme":"dark"}\n`);
+    writeFileSync(join(fakeHome, ".config", "opencode", "opencode.json"), `{"$schema":"https://opencode.ai/config.json"}\n`);
+    writeFileSync(join(fakeHome, ".config", "zed", "settings.json"), `{"theme":"One Dark"}\n`);
+
+    const beforeStatus = inspectLiveboardAgentConnections({
+      serverUrl: liveboard.url,
+      mcpUrl: liveboard.mcpUrl,
+      homeDir: fakeHome,
+    });
+    assert.equal(beforeStatus.agents.length, 13, "Should expose all 12 installable agents + Other");
+    assert.equal(beforeStatus.agents.filter((a) => a.connected).length, 0);
 
     const first = installLiveboardMcp({ agents: "auto", transport: "stdio", homeDir: fakeHome });
-    assert.equal(first.length, 4);
-    assert.ok(first.every((r) => r.status === "installed"));
+    const installedFirst = first.filter((r) => r.status === "installed");
+    const skippedFirst = first.filter((r) => r.status === "skipped");
+    assert.equal(installedFirst.length, 8, `Expected 8 detected agents installed, got ${installedFirst.length}`);
+    assert.equal(skippedFirst.length, 4, `Expected 4 undetected agents skipped, got ${skippedFirst.length}`);
 
     const claudeCfg = JSON.parse(readFileSync(join(fakeHome, ".claude.json"), "utf8"));
     assert.ok(claudeCfg.mcpServers.existing, "Must preserve existing MCP entries");
     assert.ok(claudeCfg.mcpServers.liveboard.args.includes("mcp"));
 
+    const opencodeCfg = JSON.parse(readFileSync(join(fakeHome, ".config", "opencode", "opencode.json"), "utf8"));
+    assert.equal(opencodeCfg.mcp.liveboard.type, "local");
+    assert.equal(opencodeCfg.mcp.liveboard.enabled, true);
+
+    const zedCfg = JSON.parse(readFileSync(join(fakeHome, ".config", "zed", "settings.json"), "utf8"));
+    assert.ok(zedCfg.context_servers.liveboard.command);
+
     const codexToml = readFileSync(join(fakeHome, ".codex", "config.toml"), "utf8");
     assert.ok(codexToml.includes("[mcp_servers.paper]"), "Must preserve existing Codex servers");
     assert.ok(codexToml.includes("[mcp_servers.liveboard]"), "Must add liveboard section");
+
+    const afterStatus = inspectLiveboardAgentConnections({
+      serverUrl: liveboard.url,
+      mcpUrl: liveboard.mcpUrl,
+      homeDir: fakeHome,
+    });
+    for (const id of ["claude", "codex", "cursor", "opencode", "antigravity", "pi", "gemini", "zed"]) {
+      const entry = afterStatus.agents.find((a) => a.id === id);
+      assert.equal(entry?.connected, true, `Expected ${id} to report connected after install`);
+    }
 
     // Re-running with http transport updates idempotently without duplicating sections
     const second = installLiveboardMcp({
@@ -346,14 +382,14 @@ try {
       httpUrl: "http://127.0.0.1:47910/mcp",
       homeDir: fakeHome,
     });
-    assert.ok(second.every((r) => r.status === "updated"));
+    assert.equal(second.filter((r) => r.status === "updated").length, 8);
     const codexToml2 = readFileSync(join(fakeHome, ".codex", "config.toml"), "utf8");
     assert.equal(codexToml2.match(/\[mcp_servers\.liveboard\]/gu)?.length, 1);
     assert.ok(codexToml2.includes('url = "http://127.0.0.1:47910/mcp"'));
   } finally {
     rmSync(fakeHome, { recursive: true, force: true });
   }
-  console.log("PASS 5/5: Zero-friction MCP auto-installer verified across Claude, Codex, Cursor, Antigravity");
+  console.log("PASS 5/5: Zero-friction MCP auto-installer & live status inspection verified across all agents");
 
   console.log("\nALL 5/5 MCP VERIFICATION CHECKS PASSED.");
 } finally {
