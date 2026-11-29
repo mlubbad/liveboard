@@ -3,12 +3,13 @@
 // and direct "Open live" action.
 
 import { memo, useCallback, useEffect, useRef } from "react";
-import { ArrowLeft, ChevronLeft, ChevronRight, ExternalLink, Maximize, Minus, Plus } from "lucide-react";
+import { ArrowLeft, ChevronLeft, ChevronRight, ExternalLink, Maximize, Minus, Plus, RefreshCw } from "lucide-react";
 import {
   focusCamera,
   type ActiveTool,
   type LiveboardHost,
   type Screen,
+  type ScreenActivity,
   type ScreenAnnotation,
 } from "@liveboard/core";
 import { AnnotationOverlay } from "./AnnotationOverlay";
@@ -29,6 +30,7 @@ export const FocusView = memo(function FocusView({
   screen,
   screens,
   annotations,
+  activity,
   activeTool,
   drawColor,
   showResolved,
@@ -40,6 +42,7 @@ export const FocusView = memo(function FocusView({
   screen: Screen;
   screens: readonly Screen[];
   annotations: readonly ScreenAnnotation[];
+  activity: ScreenActivity | null;
   activeTool: ActiveTool;
   drawColor: string;
   showResolved: boolean;
@@ -205,6 +208,12 @@ export const FocusView = memo(function FocusView({
 
           <div className="lb-focus-meta">
             <h1 className="lb-focus-title">{screen.title}</h1>
+            {activity && (
+              <span className="lb-working-pill" data-screen-working={screen.id}>
+                <span className="lb-working-dot" aria-hidden="true" />
+                <span>{activity.label}</span>
+              </span>
+            )}
             {screen.stateLabel && <span className="lb-artboard-pill">{screen.stateLabel}</span>}
             {screen.persona && <span className="lb-meta-chip">{screen.persona}</span>}
             {screen.route && <span className="lb-meta-mono">{screen.route}</span>}
@@ -282,6 +291,20 @@ export const FocusView = memo(function FocusView({
               <Maximize size={14} />
             </button>
           </div>
+
+          {screen.captureSpec && host.recaptureScreen && (
+            <button
+              type="button"
+              className="lb-btn"
+              data-focus-recapture=""
+              disabled={Boolean(activity)}
+              title="Recapture screen in place"
+              onClick={() => void host.recaptureScreen!(screen.id)}
+            >
+              <RefreshCw size={14} />
+              <span>{activity ? "Refreshing…" : "Refresh"}</span>
+            </button>
+          )}
 
           {screen.url && (
             <a

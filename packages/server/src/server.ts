@@ -15,11 +15,15 @@ import {
   type LiveboardRegistry,
   type MarkupElement,
   type Point,
+  type Screen,
+  type ScreenActivity,
   type ThemeMode,
+  type ViewerFocus,
 } from "@liveboard/core";
 import { LiveboardStore, readPngDimensions } from "@liveboard/core/store";
 import { renderAnnotatedPng } from "./annotate-render.ts";
 import { CaptureEngine } from "./capture.ts";
+import { createLiveboardMcpHttpHandler, type LiveboardMcpBackend } from "./mcp.ts";
 
 export const LIVEBOARD_VERSION = "0.1.0";
 const MAX_JSON_BODY_BYTES = 25 * 1024 * 1024; // 25 MiB (supports high-DPI base64 PNG uploads)
@@ -103,6 +107,7 @@ export interface RunningLiveboardServer {
   readonly registry: LiveboardRegistry;
   readonly registryPath: string;
   readonly url: string;
+  readonly mcpUrl: string;
   readonly port: number;
   close(): Promise<void>;
 }
@@ -119,6 +124,280 @@ export async function startLiveboardServer(
   const capture = new CaptureEngine({ executablePath: options.chromiumPath });
   const serverSession = `lbs_${randomBytes(12).toString("hex")}`;
   const sseClients = new Set<ServerResponse>();
+  let viewerFocus: ViewerFocus | null = null;
+  const activeScreens = new Map<string, ScreenActivity>();
+
+  const broadcastRaw = (eventName: string, data: unknown) => {
+    const frame = `event: ${eventName}\ndata: ${JSON.stringify(data)}\n\n`;
+    for (const res of sseClients) {
+      try {
+        res.write(frame);
+      } catch {
+        sseClients.delete(res);
+      }
+    }
+  };
+
+  const setViewerFocus = (next: Omit<ViewerFocus, "updatedAt">): ViewerFocus => {
+    viewerFocus = { ...next, updatedAt: new Date().toISOString() };
+    broadcastRaw("focus", { viewerFocus });
+    return viewerFocus;
+  };
+
+  const withScreenActivity = async <T>(
+    screenId: string,
+    boardId: string,
+    label: string,
+    fn: () => Promise<T>,
+  ): Promise<T> => {
+    activeScreens.set(screenId, {
+      screenId,
+      boardId,
+      label,
+      startedAt: new Date().toISOString(),
+    });
+    broadcastRaw("activity", { activeScreens: [...activeScreens.values()] });
+    try {
+      return await fn();
+    } finally {
+      activeScreens.delete(screenId);
+      broadcastRaw("activity", { activeScreens: [...activeScreens.values()] });
+    }
+  };
+
+  const runCaptureScreen = async (
+    boardId: string,
+    body: {
+      readonly id?: string;
+      readonly pageId?: string;
+      readonly pageTitle?: string;
+      readonly sectionId?: string;
+      readonly sectionTitle?: string;
+      readonly title?: string;
+      readonly route?: string;
+      readonly stateLabel?: string | null;
+      readonly persona?: string | null;
+      readonly theme?: ThemeMode | null;
+      readonly commit?: string | null;
+      readonly note?: string | null;
+      readonly position?: Point | null;
+      readonly capture: CaptureSpec;
+    },
+  ): Promise<Screen> => {
+    const sectionId =
+      body.sectionId?.trim()
+        ? body.sectionId.trim()
+        : body.sectionTitle?.trim()
+          ? store.createSection({
+              boardId,
+              pageId: body.pageId,
+              pageTitle: body.pageTitle,
+              title: body.sectionTitle,
+            }).id
+          : store.ensureDefaultSection(boardId, "Screens", {
+              pageId: body.pageId,
+              pageTitle: body.pageTitle,
+            }).id;
+
+    const execute = async () => {
+      const captured = await capture.capture(body.capture);
+      const hash = store.putAsset(captured.buffer, "png");
+      const parsedTargetUrl = new URL(captured.finalUrl);
+
+      return store.upsertScreen({
+        id: body.id,
+        boardId,
+        sectionId,
+        title:
+          body.title?.trim()
+            ? body.title
+            : captured.pageTitle || parsedTargetUrl.pathname,
+        url: captured.finalUrl,
+        route: body.route ?? `${parsedTargetUrl.pathname}${parsedTargetUrl.search}`,
+        stateLabel: body.stateLabel ?? null,
+        persona: body.persona ?? null,
+        theme: body.theme ?? body.capture.colorScheme ?? null,
+        commit: body.commit ?? null,
+        note: body.note ?? null,
+        position: body.position ?? null,
+        image: {
+          hash,
+          naturalWidth: captured.naturalWidth,
+          naturalHeight: captured.naturalHeight,
+          width: captured.width,
+          height: captured.height,
+          contentType: "image/png",
+        },
+        captureSpec: body.capture,
+      });
+    };
+
+    if (body.id) {
+      return withScreenActivity(body.id, boardId, "Capturing…", execute);
+    }
+    return execute();
+  };
+
+  const runRecaptureScreen = async (screenId: string): Promise<Screen> => {
+    const existing = store.getScreen(screenId);
+    if (!existing) throw new Error(`Screen "${screenId}" not found.`);
+    if (!existing.captureSpec) {
+      throw new Error(`Screen "${screenId}" has no saved captureSpec to refresh.`);
+    }
+    return withScreenActivity(existing.id, existing.boardId, "Refreshing…", async () => {
+      const captured = await capture.capture(existing.captureSpec!);
+      const hash = store.putAsset(captured.buffer, "png");
+      return store.upsertScreen({
+        id: existing.id,
+        boardId: existing.boardId,
+        sectionId: existing.sectionId,
+        title: existing.title,
+        url: captured.finalUrl,
+        route: existing.route,
+        stateLabel: existing.stateLabel,
+        persona: existing.persona,
+        theme: existing.theme,
+        commit: existing.commit,
+        note: existing.note,
+        position: existing.position,
+        image: {
+          hash,
+          naturalWidth: captured.naturalWidth,
+          naturalHeight: captured.naturalHeight,
+          width: captured.width,
+          height: captured.height,
+          contentType: "image/png",
+        },
+        captureSpec: existing.captureSpec,
+      });
+    });
+  };
+
+  const renderScreenPng = async (
+    screenId: string,
+    opts?: {
+      readonly annotated?: boolean;
+      readonly annotationId?: string;
+      readonly crop?: boolean;
+      readonly includeResolved?: boolean;
+    },
+  ): Promise<Buffer | null> => {
+    const screen = store.getScreen(screenId);
+    if (!screen) return null;
+    const asset = store.readAsset(screen.image.hash);
+    if (!asset) return null;
+    if (opts?.annotated === false) return asset.buffer;
+
+    const allAnns = store.listAnnotations(screen.boardId, { screenId });
+    const filteredAnns = opts?.annotationId
+      ? allAnns.filter((a) => a.id === opts.annotationId)
+      : opts?.includeResolved
+        ? allAnns
+        : allAnns.filter((a) => a.status === "open");
+
+    return renderAnnotatedPng({
+      capture,
+      cacheDir: join(store.dataDir, "rendered"),
+      imageBuffer: asset.buffer,
+      screen,
+      annotations: filteredAnns,
+      cropAnnotationId: opts?.crop && opts?.annotationId ? opts.annotationId : null,
+    });
+  };
+
+  // Shared in-process backend powering the embedded `/mcp` Streamable HTTP endpoint.
+  const mcpBackend: LiveboardMcpBackend = {
+    async listBoards() {
+      return { seq: store.currentSeq(), boards: store.listBoards() };
+    },
+    async createBoard(input) {
+      const board = store.createBoard(input);
+      return { seq: store.currentSeq(), board };
+    },
+    async getBoardSnapshot(boardId) {
+      return store.getBoardSnapshot(boardId);
+    },
+    async getViewerFocus() {
+      return viewerFocus;
+    },
+    async createPage(boardId, input) {
+      const page = store.createPage({ boardId, ...input });
+      return { seq: store.currentSeq(), page };
+    },
+    async renamePage(pageId, title) {
+      const page = store.updatePage(pageId, { title });
+      return { seq: store.currentSeq(), page };
+    },
+    async deletePage(pageId) {
+      const page = store.deletePage(pageId);
+      return { seq: store.currentSeq(), page };
+    },
+    async arrangePages(boardId, order) {
+      const board = store.arrangePages(boardId, order);
+      return { seq: store.currentSeq(), board };
+    },
+    async captureScreen(boardId, input) {
+      const screen = await runCaptureScreen(boardId, input);
+      return { seq: store.currentSeq(), screen };
+    },
+    async recaptureScreen(screenId) {
+      const screen = await runRecaptureScreen(screenId);
+      return { seq: store.currentSeq(), screen };
+    },
+    async uploadScreen(boardId, input) {
+      const dims = readPngDimensions(input.imageBuffer);
+      const scale = input.scale && input.scale > 0 ? input.scale : 1;
+      const naturalWidth = dims?.width ?? 1440;
+      const naturalHeight = dims?.height ?? 900;
+      const sectionId =
+        input.sectionId?.trim()
+          ? input.sectionId.trim()
+          : input.sectionTitle?.trim()
+            ? store.createSection({
+                boardId,
+                pageId: input.pageId,
+                pageTitle: input.pageTitle,
+                title: input.sectionTitle,
+              }).id
+            : store.ensureDefaultSection(boardId, "Screens", {
+                pageId: input.pageId,
+                pageTitle: input.pageTitle,
+              }).id;
+      const hash = store.putAsset(input.imageBuffer, "png");
+      const screen = store.upsertScreen({
+        id: input.id,
+        boardId,
+        sectionId,
+        title: input.title,
+        url: input.url ?? null,
+        route: input.route ?? null,
+        stateLabel: input.stateLabel ?? null,
+        persona: input.persona ?? null,
+        theme: input.theme ?? null,
+        image: {
+          hash,
+          naturalWidth,
+          naturalHeight,
+          width: Math.round(naturalWidth / scale),
+          height: Math.round(naturalHeight / scale),
+          contentType: "image/png",
+        },
+        captureSpec: null,
+      });
+      return { seq: store.currentSeq(), screen };
+    },
+    async replyAnnotation(annotationId, input) {
+      const annotation = store.replyAnnotation(annotationId, input);
+      return { seq: store.currentSeq(), annotation };
+    },
+    async updateAnnotation(annotationId, patch) {
+      const annotation = store.updateAnnotation(annotationId, patch);
+      return { seq: store.currentSeq(), annotation };
+    },
+    getScreenPng: renderScreenPng,
+  };
+
+  const mcpHttp = createLiveboardMcpHttpHandler(mcpBackend);
 
   const heartbeat = setInterval(() => {
     for (const res of sseClients) {
@@ -147,10 +426,16 @@ export async function startLiveboardServer(
     const parsedUrl = new URL(req.url ?? "/", `http://${req.headers.host ?? "127.0.0.1"}`);
     const pathname = parsedUrl.pathname;
 
+    // Embedded Streamable HTTP MCP endpoint (dual-era 2026-07-28 + 2025-11-25, localhost Host/Origin guarded).
+    if (pathname === "/mcp") {
+      await mcpHttp.handle(req, res);
+      return;
+    }
+
     // Local dev CORS support for Vite dev server
     if (req.headers.origin) {
       res.setHeader("access-control-allow-origin", req.headers.origin);
-      res.setHeader("access-control-allow-methods", "GET,POST,PATCH,DELETE,OPTIONS");
+      res.setHeader("access-control-allow-methods", "GET,POST,PUT,PATCH,DELETE,OPTIONS");
       res.setHeader("access-control-allow-headers", "content-type");
     }
     if (method === "OPTIONS") {
@@ -171,6 +456,35 @@ export async function startLiveboardServer(
       return;
     }
 
+    // Ephemeral viewer focus (lets agents know what Page/Screen/Bubble the human is looking at)
+    if (pathname === "/api/liveboard/focus") {
+      if (method === "GET") {
+        sendJson(res, 200, { viewerFocus });
+        return;
+      }
+      if (method === "POST") {
+        const body = await readJsonBody(req);
+        if (typeof body.boardId !== "string" || body.boardId.trim() === "") {
+          throw new HttpError(400, "Field 'boardId' is required.");
+        }
+        const saved = setViewerFocus({
+          boardId: body.boardId,
+          pageId: typeof body.pageId === "string" ? body.pageId : null,
+          screenId: typeof body.screenId === "string" ? body.screenId : null,
+          annotationId: typeof body.annotationId === "string" ? body.annotationId : null,
+          mode: body.mode === "focus" ? "focus" : "canvas",
+        });
+        sendJson(res, 200, { viewerFocus: saved });
+        return;
+      }
+    }
+
+    // Ephemeral live screen activity (automatic working indicators during capture/refresh)
+    if (method === "GET" && pathname === "/api/liveboard/activity") {
+      sendJson(res, 200, { activeScreens: [...activeScreens.values()] });
+      return;
+    }
+
     // Cursor-resumable SSE stream (matches Plannotator Inbox + Swift EventStream.swift)
     if (method === "GET" && pathname === "/api/liveboard/events") {
       const cursorParam =
@@ -183,6 +497,7 @@ export async function startLiveboardServer(
         connection: "keep-alive",
       });
       res.write(`event: ready\ndata: ${JSON.stringify({ seq: store.currentSeq(), serverSession })}\n\n`);
+      res.write(`event: activity\ndata: ${JSON.stringify({ activeScreens: [...activeScreens.values()] })}\n\n`);
 
       if (cursorParam !== null && cursorParam !== undefined) {
         for (const entry of store.eventsSince(afterSeq)) {
@@ -281,21 +596,35 @@ export async function startLiveboardServer(
       }
     }
 
-    // Pages (Paper-style separate canvases inside a board)
+    // Pages (Paper-style separate canvases and optional dividers inside a board)
     const createPageMatch = /^\/api\/liveboard\/boards\/([^/]+)\/pages$/u.exec(pathname);
     if (createPageMatch && method === "POST") {
       const boardId = decodeURIComponent(createPageMatch[1]!);
       const body = await readJsonBody(req);
-      if (typeof body.title !== "string" || body.title.trim() === "") {
+      const kind = body.kind === "divider" ? "divider" : "page";
+      if (kind === "page" && (typeof body.title !== "string" || body.title.trim() === "")) {
         throw new HttpError(400, "Field 'title' is required.");
       }
       const page = store.createPage({
         id: typeof body.id === "string" ? body.id : undefined,
         boardId,
-        title: body.title,
+        kind,
+        title: typeof body.title === "string" ? body.title : "",
         description: typeof body.description === "string" ? body.description : null,
       });
       sendJson(res, 201, { seq: store.currentSeq(), page });
+      return;
+    }
+
+    const orderPagesMatch = /^\/api\/liveboard\/boards\/([^/]+)\/pages\/order$/u.exec(pathname);
+    if (orderPagesMatch && method === "PUT") {
+      const boardId = decodeURIComponent(orderPagesMatch[1]!);
+      const body = await readJsonBody(req);
+      if (!Array.isArray(body.order) || !body.order.every((id) => typeof id === "string")) {
+        throw new HttpError(400, "Field 'order' (array of page IDs) is required.");
+      }
+      const board = store.arrangePages(boardId, body.order as string[]);
+      sendJson(res, 200, { seq: store.currentSeq(), board });
       return;
     }
 
@@ -345,7 +674,7 @@ export async function startLiveboardServer(
       return;
     }
 
-    // Capture screen via headless Playwright
+    // Capture screen via headless Playwright (delegates to shared runCaptureScreen with live activity)
     const captureMatch = /^\/api\/liveboard\/boards\/([^/]+)\/screens\/capture$/u.exec(pathname);
     if (captureMatch && method === "POST") {
       const boardId = decodeURIComponent(captureMatch[1]!);
@@ -354,54 +683,33 @@ export async function startLiveboardServer(
       if (typeof spec.url !== "string" || !/^https?:\/\//u.test(spec.url)) {
         throw new HttpError(400, "A valid http(s) 'url' is required for capture.");
       }
-
-      const pageId = typeof body.pageId === "string" && body.pageId.trim() !== "" ? body.pageId.trim() : undefined;
-      const pageTitle = typeof body.pageTitle === "string" && body.pageTitle.trim() !== "" ? body.pageTitle.trim() : undefined;
-      const sectionId =
-        typeof body.sectionId === "string" && body.sectionId.trim() !== ""
-          ? body.sectionId.trim()
-          : typeof body.sectionTitle === "string" && body.sectionTitle.trim() !== ""
-            ? store.createSection({ boardId, pageId, pageTitle, title: body.sectionTitle }).id
-            : store.ensureDefaultSection(boardId, "Screens", { pageId, pageTitle }).id;
-
-      const captured = await capture.capture(spec as CaptureSpec);
-      const hash = store.putAsset(captured.buffer, "png");
-      const parsedTargetUrl = new URL(captured.finalUrl);
-
-      const screen = store.upsertScreen({
+      const screen = await runCaptureScreen(boardId, {
         id: typeof body.id === "string" ? body.id : undefined,
-        boardId,
-        sectionId,
-        title:
-          typeof body.title === "string" && body.title.trim() !== ""
-            ? body.title
-            : captured.pageTitle || parsedTargetUrl.pathname,
-        url: captured.finalUrl,
-        route:
-          typeof body.route === "string"
-            ? body.route
-            : `${parsedTargetUrl.pathname}${parsedTargetUrl.search}`,
+        pageId: typeof body.pageId === "string" ? body.pageId : undefined,
+        pageTitle: typeof body.pageTitle === "string" ? body.pageTitle : undefined,
+        sectionId: typeof body.sectionId === "string" ? body.sectionId : undefined,
+        sectionTitle: typeof body.sectionTitle === "string" ? body.sectionTitle : undefined,
+        title: typeof body.title === "string" ? body.title : undefined,
+        route: typeof body.route === "string" ? body.route : undefined,
         stateLabel: typeof body.stateLabel === "string" ? body.stateLabel : null,
         persona: typeof body.persona === "string" ? body.persona : null,
         theme:
-          body.theme === "light" || body.theme === "dark"
-            ? (body.theme as ThemeMode)
-            : (spec.colorScheme ?? null),
+          body.theme === "light" || body.theme === "dark" ? (body.theme as ThemeMode) : null,
         commit: typeof body.commit === "string" ? body.commit : null,
         note: typeof body.note === "string" ? body.note : null,
         position: isPoint(body.position) ? body.position : null,
-        image: {
-          hash,
-          naturalWidth: captured.naturalWidth,
-          naturalHeight: captured.naturalHeight,
-          width: captured.width,
-          height: captured.height,
-          contentType: "image/png",
-        },
-        captureSpec: spec as CaptureSpec,
+        capture: spec as CaptureSpec,
       });
-
       sendJson(res, 201, { seq: store.currentSeq(), screen });
+      return;
+    }
+
+    // In-place recapture using a screen's saved captureSpec (preserves ID, layout, and annotations)
+    const recaptureMatch = /^\/api\/liveboard\/screens\/([^/]+)\/recapture$/u.exec(pathname);
+    if (recaptureMatch && method === "POST") {
+      const screenId = decodeURIComponent(recaptureMatch[1]!);
+      const screen = await runRecaptureScreen(screenId);
+      sendJson(res, 200, { seq: store.currentSeq(), screen });
       return;
     }
 
@@ -594,34 +902,21 @@ export async function startLiveboardServer(
     );
     if (annotatedPngMatch && method === "GET") {
       const screenId = decodeURIComponent(annotatedPngMatch[1]!);
-      const screen = store.getScreen(screenId);
-      if (!screen) {
+      const raw = parsedUrl.searchParams.get("raw") === "1";
+      const includeResolved = parsedUrl.searchParams.get("includeResolved") === "1";
+      const annIdParam = parsedUrl.searchParams.get("annotationId") ?? undefined;
+      const crop = parsedUrl.searchParams.get("crop") === "1";
+
+      const png = await renderScreenPng(screenId, {
+        annotated: !raw,
+        annotationId: annIdParam,
+        crop,
+        includeResolved,
+      });
+      if (!png) {
         sendError(res, 404, `Screen "${screenId}" not found.`);
         return;
       }
-      const asset = store.readAsset(screen.image.hash);
-      if (!asset) {
-        sendError(res, 404, "Underlying screen image not found.");
-        return;
-      }
-      const includeResolved = parsedUrl.searchParams.get("includeResolved") === "1";
-      const annIdParam = parsedUrl.searchParams.get("annotationId");
-      const crop = parsedUrl.searchParams.get("crop") === "1";
-      const allAnns = store.listAnnotations(screen.boardId, { screenId });
-      const filteredAnns = annIdParam
-        ? allAnns.filter((a) => a.id === annIdParam)
-        : includeResolved
-          ? allAnns
-          : allAnns.filter((a) => a.status === "open");
-
-      const png = await renderAnnotatedPng({
-        capture,
-        cacheDir: join(store.dataDir, "rendered"),
-        imageBuffer: asset.buffer,
-        screen,
-        annotations: filteredAnns,
-        cropAnnotationId: crop && annIdParam ? annIdParam : null,
-      });
 
       res.writeHead(200, {
         "content-type": "image/png",
@@ -707,10 +1002,12 @@ export async function startLiveboardServer(
     registry,
     registryPath,
     url,
+    mcpUrl: `${url}/mcp`,
     port: actualPort,
     async close() {
       clearInterval(heartbeat);
       unsubscribeStore();
+      await mcpHttp.close();
       for (const client of sseClients) {
         try {
           client.end();

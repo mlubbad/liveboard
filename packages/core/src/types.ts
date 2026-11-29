@@ -119,12 +119,32 @@ export interface Board {
 export interface Page {
   readonly id: string;
   readonly boardId: string;
+  /** "page" is a canvas; "divider" is a visual separator in the sidebar list. */
+  readonly kind?: "page" | "divider";
   readonly title: string;
   readonly description: string | null;
   readonly sectionOrder: readonly string[];
   readonly createdAt: string;
   readonly updatedAt: string;
   readonly deletedAt: string | null;
+}
+
+/** Ephemeral live viewer state reported by the UI so agents know what the human is looking at. */
+export interface ViewerFocus {
+  readonly boardId: string;
+  readonly pageId: string | null;
+  readonly screenId: string | null;
+  readonly annotationId: string | null;
+  readonly mode: "canvas" | "focus";
+  readonly updatedAt: string;
+}
+
+/** Ephemeral server-owned working status for a screen being captured or refreshed. */
+export interface ScreenActivity {
+  readonly screenId: string;
+  readonly boardId: string;
+  readonly label: string;
+  readonly startedAt: string;
 }
 
 export interface Section {

@@ -73,6 +73,7 @@ export interface CreateBoardInput {
 export interface CreatePageInput {
   readonly id?: string;
   readonly boardId: string;
+  readonly kind?: "page" | "divider";
   readonly title: string;
   readonly description?: string | null;
 }
@@ -261,7 +262,7 @@ export class LiveboardStore {
       if (board.archivedAt !== null) continue;
       let pageCount = 0;
       for (const p of this.pages.values()) {
-        if (p.boardId === board.id && p.deletedAt === null) pageCount += 1;
+        if (p.boardId === board.id && p.deletedAt === null && p.kind !== "divider") pageCount += 1;
       }
       let sectionCount = 0;
       for (const s of this.sections.values()) {
@@ -390,7 +391,8 @@ export class LiveboardStore {
     const page: Page = {
       id,
       boardId: board.id,
-      title: input.title.trim() || "Untitled page",
+      kind: input.kind ?? "page",
+      title: input.kind === "divider" ? input.title.trim() : input.title.trim() || "Untitled page",
       description: input.description ?? null,
       sectionOrder: [],
       createdAt: now,
@@ -458,11 +460,43 @@ export class LiveboardStore {
     return deleted;
   }
 
+  arrangePages(boardId: string, order: readonly string[]): Board {
+    const board = this.boards.get(boardId);
+    if (!board || board.archivedAt !== null) {
+      throw new Error(`Board "${boardId}" not found.`);
+    }
+    const activeIds = new Set(
+      [...this.pages.values()]
+        .filter((p) => p.boardId === boardId && p.deletedAt === null)
+        .map((p) => p.id),
+    );
+    const seen = new Set<string>();
+    for (const id of order) {
+      if (!activeIds.has(id)) {
+        throw new Error(`Page "${id}" does not belong to board "${boardId}".`);
+      }
+      if (seen.has(id)) {
+        throw new Error(`Duplicate page ID "${id}" in order.`);
+      }
+      seen.add(id);
+    }
+    if (seen.size !== activeIds.size) {
+      const missing = [...activeIds].filter((id) => !seen.has(id));
+      throw new Error(`Order is missing active page(s): ${missing.join(", ")}.`);
+    }
+    return this.updateBoard(boardId, { pageOrder: [...order] });
+  }
+
   findOrCreatePageByTitle(boardId: string, title: string): Page {
     const clean = title.trim();
     const lower = clean.toLowerCase();
     for (const p of this.pages.values()) {
-      if (p.boardId === boardId && p.deletedAt === null && p.title.toLowerCase() === lower) {
+      if (
+        p.boardId === boardId &&
+        p.deletedAt === null &&
+        p.kind !== "divider" &&
+        p.title.toLowerCase() === lower
+      ) {
         return p;
       }
     }
@@ -476,10 +510,10 @@ export class LiveboardStore {
     }
     for (const id of board.pageOrder) {
       const p = this.pages.get(id);
-      if (p && p.deletedAt === null) return p;
+      if (p && p.deletedAt === null && p.kind !== "divider") return p;
     }
     for (const p of this.pages.values()) {
-      if (p.boardId === boardId && p.deletedAt === null) return p;
+      if (p.boardId === boardId && p.deletedAt === null && p.kind !== "divider") return p;
     }
     return this.createPage({ boardId, title });
   }

@@ -10,7 +10,7 @@ import {
   PanelLeftClose,
   Plus,
 } from "lucide-react";
-import type { BoardSummary, Page, Section } from "@liveboard/core";
+import { isDividerPage, type BoardSummary, type Page, type Section } from "@liveboard/core";
 
 export interface PageNavEntry {
   readonly page: Page;
@@ -165,6 +165,20 @@ export function PagesSidebar({
 
       <nav className="lb-sidebar-list" aria-label="Pages">
         {entries.map((entry) => {
+          if (isDividerPage(entry.page)) {
+            return (
+              <div
+                key={entry.page.id}
+                className="lb-sidebar-divider"
+                data-page-divider={entry.page.id}
+                role="separator"
+              >
+                {entry.page.title ? (
+                  <span className="lb-sidebar-divider-label">{entry.page.title}</span>
+                ) : null}
+              </div>
+            );
+          }
           const isActive = entry.page.id === activePageId;
           const isMapLike =
             entry.page.title.trim().startsWith("0") ||

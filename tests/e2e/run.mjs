@@ -653,10 +653,49 @@ try {
   await page.locator("[data-liveboard-sidebar]").waitFor({ state: "visible" });
 
   assert.deepEqual(pageErrors, [], `Unexpected page errors: ${pageErrors.join("; ")}`);
-  console.log("PASS 11/11: Separate Pages, collapsible sidebar, inline page creation, and per-page camera memory verified");
+  console.log("PASS 11/12: Separate Pages, collapsible sidebar, inline page creation, and per-page camera memory verified");
+
+  // 12. Live viewer focus reporting, page dividers, and one-click in-place recapture
+  const { page: divider } = await api(
+    liveboard.url,
+    "POST",
+    `/api/liveboard/boards/${board.id}/pages`,
+    { kind: "divider", title: "Archive" },
+  );
+  await page.locator(`[data-page-divider="${divider.id}"]`).waitFor({ state: "visible" });
+
+  // Switch back to Page 1 -> focus endpoint knows the browser is on Page 1!
+  await page.locator(`[data-page-item="${pageMain.id}"]`).click();
+  await page.locator(`[data-artboard="${scrPlan.id}"]`).waitFor({ state: "visible" });
+  await page.waitForFunction(async (baseUrl) => {
+    const res = await fetch(`${baseUrl}/api/liveboard/focus`);
+    const data = await res.json();
+    return Boolean(data.viewerFocus && data.viewerFocus.mode === "canvas");
+  }, liveboard.url);
+  const focusNow = await api(liveboard.url, "GET", "/api/liveboard/focus");
+  assert.equal(focusNow.viewerFocus.pageId, pageMain.id, "Server must track active viewer pageId");
+
+  // Click one-click Refresh button on Launch Plan and verify existing bubble count stays intact
+  const prevCapturedAt = liveboard.store.getScreen(scrPlan.id).capturedAt;
+  await page.locator(`[data-recapture-btn="${scrPlan.id}"]`).click({ force: true });
+  await page.waitForFunction(
+    async ({ baseUrl, bid, sid, prev }) => {
+      const snap = await fetch(`${baseUrl}/api/liveboard/boards/${bid}`).then((r) => r.json());
+      const sc = snap.screens.find((s) => s.id === sid);
+      return Boolean(sc && sc.capturedAt !== prev);
+    },
+    { baseUrl: liveboard.url, bid: board.id, sid: scrPlan.id, prev: prevCapturedAt },
+  );
+  assert.equal(
+    liveboard.store.listAnnotations(board.id, { screenId: scrPlan.id }).length,
+    3,
+    "In-place recapture must preserve all existing comment bubbles",
+  );
+  assert.deepEqual(pageErrors, [], `Unexpected page errors: ${pageErrors.join("; ")}`);
+  console.log("PASS 12/12: Live viewer focus, sidebar page dividers, and one-click in-place recapture verified");
 
   await context.close();
-  console.log(`\nALL 11/11 E2E CHECKS PASSED. Screenshots written to ${shotsDir}`);
+  console.log(`\nALL 12/12 E2E CHECKS PASSED. Screenshots written to ${shotsDir}`);
 } finally {
   await browser.close();
   await liveboard.close();

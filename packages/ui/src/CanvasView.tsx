@@ -2,7 +2,7 @@
 // (80 px Paper gaps), driven by CameraController with ZERO React re-renders during pan/zoom.
 
 import { memo, useCallback, useEffect, useRef } from "react";
-import { ExternalLink, Maximize2 } from "lucide-react";
+import { ExternalLink, Maximize2, RefreshCw } from "lucide-react";
 import {
   fitCamera,
   type ActiveTool,
@@ -10,6 +10,7 @@ import {
   type Camera,
   type LiveboardHost,
   type Screen,
+  type ScreenActivity,
   type ScreenAnnotation,
   type ScreenLayout,
   type SectionLayout,
@@ -34,6 +35,7 @@ const ArtboardCard = memo(function ArtboardCard({
   item,
   assetUrl,
   annotations,
+  activity,
   activeTool,
   drawColor,
   showResolved,
@@ -46,6 +48,7 @@ const ArtboardCard = memo(function ArtboardCard({
   item: ScreenLayout;
   assetUrl: string;
   annotations: readonly ScreenAnnotation[];
+  activity: ScreenActivity | null;
   activeTool: ActiveTool;
   drawColor: string;
   showResolved: boolean;
@@ -61,7 +64,7 @@ const ArtboardCard = memo(function ArtboardCard({
 
   return (
     <div
-      className={`lb-artboard ${selected ? "lb-artboard-selected" : ""} ${compact ? "lb-artboard-compact" : ""}`}
+      className={`lb-artboard ${selected ? "lb-artboard-selected" : ""} ${compact ? "lb-artboard-compact" : ""} ${activity ? "lb-artboard-working" : ""}`}
       data-artboard={screen.id}
       data-section-id={screen.sectionId}
       style={{
@@ -74,10 +77,32 @@ const ArtboardCard = memo(function ArtboardCard({
       <div className="lb-artboard-head" data-artboard-head={screen.id}>
         <div className="lb-artboard-titles">
           <span className="lb-artboard-title">{screen.title}</span>
+          {activity && (
+            <span className="lb-working-pill" data-screen-working={screen.id}>
+              <span className="lb-working-dot" aria-hidden="true" />
+              <span>{activity.label}</span>
+            </span>
+          )}
           {metaBadge && <span className="lb-artboard-pill">{metaBadge}</span>}
           {screen.route && <span className="lb-artboard-route">{screen.route}</span>}
         </div>
         <div className="lb-artboard-actions">
+          {screen.captureSpec && host.recaptureScreen && (
+            <button
+              type="button"
+              className="lb-chip-btn"
+              data-recapture-btn={screen.id}
+              disabled={Boolean(activity)}
+              aria-label={`Refresh ${screen.title}`}
+              title="Recapture screen in place"
+              onClick={(e) => {
+                e.stopPropagation();
+                void host.recaptureScreen!(screen.id);
+              }}
+            >
+              <RefreshCw size={12} />
+            </button>
+          )}
           <button
             type="button"
             className="lb-chip-btn"
@@ -197,6 +222,7 @@ const EMPTY_ANNOTATIONS: readonly ScreenAnnotation[] = [];
 export const CanvasView = memo(function CanvasView({
   layout,
   annotationsByScreen,
+  activityByScreen,
   activeTool,
   drawColor,
   showResolved,
@@ -210,6 +236,7 @@ export const CanvasView = memo(function CanvasView({
 }: {
   layout: BoardLayout;
   annotationsByScreen: ReadonlyMap<string, readonly ScreenAnnotation[]>;
+  activityByScreen: ReadonlyMap<string, ScreenActivity>;
   activeTool: ActiveTool;
   drawColor: string;
   showResolved: boolean;
@@ -469,6 +496,7 @@ export const CanvasView = memo(function CanvasView({
               item={item}
               assetUrl={host.assetUrl(item.screen.image.hash)}
               annotations={annotationsByScreen.get(item.screen.id) ?? EMPTY_ANNOTATIONS}
+              activity={activityByScreen.get(item.screen.id) ?? null}
               activeTool={activeTool}
               drawColor={drawColor}
               showResolved={showResolved}

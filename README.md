@@ -21,7 +21,20 @@ pnpm build
 pnpm serve
 ```
 
-Open `http://127.0.0.1:47910`.
+Open `http://127.0.0.1:47910` (embedded Streamable HTTP MCP endpoint is live at `http://127.0.0.1:47910/mcp` with zero local auth).
+
+### Connect your agents (zero-friction MCP)
+
+Auto-install Liveboard's local MCP server for Claude Code, Codex, Cursor, and Antigravity/Gemini in one command (zero auth, non-destructive):
+
+```bash
+pnpm liveboard mcp install
+# Or connect directly over Streamable HTTP instead of stdio:
+pnpm liveboard mcp install --transport http
+```
+
+Supports both modern **MCP `2026-07-28`** and legacy **`2025-11-25`** clients over Streamable HTTP (`/mcp`) and local stdio (`liveboard mcp`), with 9 focused tools:
+`liveboard_get_board`, `liveboard_get_user_focus`, `liveboard_manage_pages`, `liveboard_capture_screen`, `liveboard_upload_screen`, `liveboard_list_annotations`, `liveboard_get_annotation` (returns full thread + cropped annotated PNG), `liveboard_respond_annotation`, and `liveboard_get_screen_image`.
 
 ### Populate a board from the CLI
 

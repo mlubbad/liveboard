@@ -8,11 +8,16 @@ import type {
   LiveboardEvent,
   LiveboardHost,
   Page,
+  Screen,
+  ScreenActivity,
   ScreenAnnotation,
+  ViewerFocus,
 } from "@liveboard/core";
 
 export function createStandaloneHost(baseUrl = ""): LiveboardHost {
   const prefix = baseUrl.replace(/\/+$/u, "");
+  const activityListeners = new Set<(active: readonly ScreenActivity[]) => void>();
+  let latestActivity: readonly ScreenActivity[] = [];
 
   return {
     async listBoards(): Promise<readonly BoardSummary[]> {
@@ -54,6 +59,17 @@ export function createStandaloneHost(baseUrl = ""): LiveboardHost {
       es.addEventListener("section", handleEvent);
       es.addEventListener("screen", handleEvent);
       es.addEventListener("annotation", handleEvent);
+      es.addEventListener("activity", (raw: MessageEvent<string>) => {
+        try {
+          const parsed = JSON.parse(raw.data) as { activeScreens?: ScreenActivity[] };
+          if (Array.isArray(parsed.activeScreens)) {
+            latestActivity = parsed.activeScreens;
+            for (const fn of activityListeners) fn(latestActivity);
+          }
+        } catch {
+          // ignore malformed frame
+        }
+      });
 
       return () => {
         es.close();
@@ -131,7 +147,11 @@ export function createStandaloneHost(baseUrl = ""): LiveboardHost {
 
     async createPage(
       boardId: string,
-      input: { readonly title: string; readonly description?: string | null },
+      input: {
+        readonly title: string;
+        readonly description?: string | null;
+        readonly kind?: "page" | "divider";
+      },
     ): Promise<Page> {
       const res = await fetch(
         `${prefix}/api/liveboard/boards/${encodeURIComponent(boardId)}/pages`,
@@ -158,6 +178,36 @@ export function createStandaloneHost(baseUrl = ""): LiveboardHost {
       if (!res.ok) throw new Error(`Failed to rename page (HTTP ${res.status})`);
       const data = (await res.json()) as { page: Page };
       return data.page;
+    },
+
+    reportFocus(focus: Omit<ViewerFocus, "updatedAt">): void {
+      void fetch(`${prefix}/api/liveboard/focus`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(focus),
+      })
+        .then((res) => res.arrayBuffer())
+        .catch(() => {
+          // Best-effort presence ping; never disrupt canvas UX.
+        });
+    },
+
+    subscribeActivity(listener: (active: readonly ScreenActivity[]) => void): () => void {
+      activityListeners.add(listener);
+      if (latestActivity.length > 0) listener(latestActivity);
+      return () => {
+        activityListeners.delete(listener);
+      };
+    },
+
+    async recaptureScreen(screenId: string): Promise<Screen> {
+      const res = await fetch(
+        `${prefix}/api/liveboard/screens/${encodeURIComponent(screenId)}/recapture`,
+        { method: "POST" },
+      );
+      if (!res.ok) throw new Error(`Failed to refresh screen (HTTP ${res.status})`);
+      const data = (await res.json()) as { screen: Screen };
+      return data.screen;
     },
   };
 }

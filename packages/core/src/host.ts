@@ -8,7 +8,10 @@ import type {
   MarkupElement,
   Page,
   Point,
+  Screen,
+  ScreenActivity,
   ScreenAnnotation,
+  ViewerFocus,
 } from "./types.ts";
 
 export interface CreateAnnotationInput {
@@ -49,7 +52,17 @@ export interface LiveboardHost {
   /** Create or rename Pages inside a board (optional — enables the + button in the Pages sidebar). */
   createPage?(
     boardId: string,
-    input: { readonly title: string; readonly description?: string | null },
+    input: {
+      readonly title: string;
+      readonly description?: string | null;
+      readonly kind?: "page" | "divider";
+    },
   ): Promise<Page>;
   renamePage?(pageId: string, title: string): Promise<Page>;
+  /** Report what Page/Screen/Bubble the human is currently viewing (best-effort, non-blocking). */
+  reportFocus?(focus: Omit<ViewerFocus, "updatedAt">): void;
+  /** Subscribe to live server-owned working indicators (e.g. screen capture/refresh in progress). */
+  subscribeActivity?(listener: (active: readonly ScreenActivity[]) => void): () => void;
+  /** Re-run a screen's saved captureSpec in place without moving it or deleting annotations. */
+  recaptureScreen?(screenId: string): Promise<Screen>;
 }

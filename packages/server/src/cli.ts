@@ -4,6 +4,8 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import type { LiveboardRegistry } from "@liveboard/core";
+import { createHttpMcpBackend, serveLiveboardStdio } from "./mcp.ts";
+import { installLiveboardMcp, type SupportedAgent } from "./mcp-install.ts";
 import { startLiveboardServer } from "./server.ts";
 
 function parseFlags(args: string[]): { positional: string[]; flags: Record<string, string | boolean> } {
@@ -70,12 +72,15 @@ function printHelp(): void {
 
 Usage:
   liveboard serve [--port 47910] [--data-dir .liveboard]
+  liveboard mcp [--data-dir .liveboard] [--server <url>]
+  liveboard mcp install [--agent auto|claude|codex|cursor|antigravity] [--transport stdio|http] [--url http://127.0.0.1:47910/mcp] [--dry-run]
   liveboard board list [--data-dir .liveboard]
   liveboard board create --name "Spaces" [--description "..."] [--project /path]
   liveboard board get <boardId>
-  liveboard page create --board <boardId> --title "1 Before sign-in" [--description "..."]
+  liveboard page create --board <boardId> --title "1 Before sign-in" [--divider] [--description "..."]
   liveboard section create --board <boardId> [--page <pageId>] [--page-title "..."] --title "Desktop" [--columns 4]
   liveboard capture --board <boardId> --url <http://...> [--page <pageId>] [--page-title "..."] [--section <id>] [--section-title "Screens"] [--title "..."] [--viewport 1440x900] [--theme light|dark] [--state "..."] [--persona "..."] [--commit <sha>] [--steps '<json>']
+  liveboard recapture <screenId>
   liveboard upload --board <boardId> --file <path.png> [--page <pageId>] [--page-title "..."] [--section <id>] [--section-title "Screens"] [--title "..."] [--scale 2]
   liveboard annotations list --board <boardId> [--status open|resolved] [--screen <screenId>]
   liveboard annotations reply <annotationId> --body "..." [--author "Agent"]
@@ -83,6 +88,31 @@ Usage:
   liveboard annotations reopen <annotationId>
   liveboard annotations export-png --screen <screenId> --out <path.png> [--annotation <id> --crop]
 `);
+}
+
+async function tryDiscoverRunningUrl(flags: Record<string, string | boolean>): Promise<string | null> {
+  const explicit = strFlag(flags, "server") ?? process.env.LIVEBOARD_URL;
+  const candidates: string[] = [];
+  if (explicit) candidates.push(explicit.replace(/\/+$/u, ""));
+  const dataDir = resolve(strFlag(flags, "data-dir") ?? process.env.LIVEBOARD_DATA_DIR ?? ".liveboard");
+  const regPath = join(dataDir, "liveboard.json");
+  if (existsSync(regPath)) {
+    try {
+      const reg = JSON.parse(readFileSync(regPath, "utf8")) as LiveboardRegistry;
+      if (reg.url) candidates.push(reg.url.replace(/\/+$/u, ""));
+    } catch {
+      // ignore stale/corrupt registry
+    }
+  }
+  for (const url of candidates) {
+    try {
+      const res = await fetch(`${url}/api/liveboard/health`, { signal: AbortSignal.timeout(1200) });
+      if (res.ok) return url;
+    } catch {
+      // not listening
+    }
+  }
+  return null;
 }
 
 async function main(): Promise<void> {
@@ -99,13 +129,62 @@ async function main(): Promise<void> {
     const port = Number.parseInt(strFlag(flags, "port") ?? process.env.LIVEBOARD_PORT ?? "47910", 10);
     const host = strFlag(flags, "host") ?? "127.0.0.1";
     const running = await startLiveboardServer({ dataDir, host, port });
-    console.log(`Liveboard running at ${running.url} (data: ${dataDir})`);
+    console.log(`Liveboard running at ${running.url} (MCP: ${running.mcpUrl} | data: ${dataDir})`);
     const shutdown = async () => {
       await running.close();
       process.exit(0);
     };
     process.on("SIGINT", () => void shutdown());
     process.on("SIGTERM", () => void shutdown());
+    return;
+  }
+
+  if (cmd === "mcp") {
+    if (sub === "install") {
+      const agentRaw = strFlag(flags, "agent") ?? "auto";
+      const validAgents: SupportedAgent[] = ["claude", "codex", "cursor", "antigravity"];
+      const agents: SupportedAgent[] | "auto" =
+        agentRaw === "auto" || agentRaw === "all"
+          ? agentRaw === "all"
+            ? validAgents
+            : "auto"
+          : agentRaw
+              .split(",")
+              .map((s) => s.trim().toLowerCase())
+              .filter((s): s is SupportedAgent => validAgents.includes(s as SupportedAgent));
+      const transport = strFlag(flags, "transport") === "http" ? "http" : "stdio";
+      const results = installLiveboardMcp({
+        agents,
+        transport,
+        httpUrl: strFlag(flags, "url"),
+        dataDir: strFlag(flags, "data-dir"),
+        dryRun: flags["dry-run"] === true,
+      });
+      console.log(JSON.stringify({ transport, results }, null, 2));
+      return;
+    }
+
+    // Stdio MCP mode: NEVER write anything to stdout!
+    const existingUrl = await tryDiscoverRunningUrl(flags);
+    let embedded: Awaited<ReturnType<typeof startLiveboardServer>> | null = null;
+    let targetUrl = existingUrl;
+    if (!targetUrl) {
+      const dataDir = resolve(strFlag(flags, "data-dir") ?? process.env.LIVEBOARD_DATA_DIR ?? ".liveboard");
+      embedded = await startLiveboardServer({ dataDir, host: "127.0.0.1", port: 0 });
+      targetUrl = embedded.url;
+      console.error(`Liveboard MCP started embedded server at ${embedded.url} (data: ${dataDir})`);
+    } else {
+      console.error(`Liveboard MCP connected to running server at ${targetUrl}`);
+    }
+
+    const handle = serveLiveboardStdio(createHttpMcpBackend(targetUrl));
+    const shutdown = async () => {
+      await handle.close();
+      if (embedded) await embedded.close();
+    };
+    process.on("SIGINT", () => void shutdown().then(() => process.exit(0)));
+    process.on("SIGTERM", () => void shutdown().then(() => process.exit(0)));
+    process.stdin.on("end", () => void shutdown());
     return;
   }
 
@@ -140,17 +219,31 @@ async function main(): Promise<void> {
 
   if (cmd === "page" && sub === "create") {
     const boardId = strFlag(flags, "board");
-    const title = strFlag(flags, "title") ?? arg;
-    if (!boardId || !title) throw new Error("--board and --title are required");
+    const isDivider = flags.divider === true;
+    const title = strFlag(flags, "title") ?? arg ?? "";
+    if (!boardId || (!isDivider && !title)) throw new Error("--board and --title are required");
     const out = await apiJson(
       base,
       "POST",
       `/api/liveboard/boards/${encodeURIComponent(boardId)}/pages`,
       {
         id: strFlag(flags, "id"),
+        kind: isDivider ? "divider" : "page",
         title,
         description: strFlag(flags, "description"),
       },
+    );
+    console.log(JSON.stringify(out, null, 2));
+    return;
+  }
+
+  if (cmd === "recapture") {
+    const screenId = sub ?? strFlag(flags, "screen");
+    if (!screenId) throw new Error("<screenId> is required");
+    const out = await apiJson(
+      base,
+      "POST",
+      `/api/liveboard/screens/${encodeURIComponent(screenId)}/recapture`,
     );
     console.log(JSON.stringify(out, null, 2));
     return;

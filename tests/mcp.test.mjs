@@ -1,0 +1,363 @@
+// Real end-to-end verification of Liveboard's MCP server and auto-installer:
+// 1. Pinned modern `2026-07-28` client over Streamable HTTP (`/mcp`) exercising all 9 tools,
+//    cropped PNG image block, in-place recapture preserving annotations, and local PNG upload.
+// 2. Raw `2026-07-28` wire invariants (`server/discover`, `resultType`, `ttlMs`/`cacheScope`,
+//    explicit `subscriptions/listen` rejection without SSE, DNS-rebinding Host/Origin 403 guards).
+// 3. Legacy `2025-11-25` client compatibility over `/mcp`.
+// 4. Real child-process stdio transport (`node packages/server/src/cli.ts mcp`).
+// 5. Zero-friction MCP auto-installer (`installLiveboardMcp`) across Claude, Codex, Cursor, Antigravity.
+
+import assert from "node:assert/strict";
+import { createServer } from "node:http";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import {
+  Client,
+  StreamableHTTPClientTransport,
+} from "@modelcontextprotocol/client";
+import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
+import { readPngDimensions } from "../packages/core/src/store.ts";
+import { LIVEBOARD_MCP_TOOLS } from "../packages/server/src/mcp.ts";
+import { installLiveboardMcp } from "../packages/server/src/mcp-install.ts";
+import { startLiveboardServer } from "../packages/server/src/server.ts";
+
+const root = resolve(fileURLToPath(new URL("..", import.meta.url)));
+
+let fixtureVersion = 1;
+const fixtureServer = createServer((_req, res) => {
+  res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+  res.end(`<!doctype html><html><body style="margin:0;padding:48px;font-family:sans-serif;background:${
+    fixtureVersion === 1 ? "#ffffff" : "#eef2ff"
+  }"><h1>Liveboard MCP Fixture v${fixtureVersion}</h1><button>Primary Action</button></body></html>`);
+});
+await new Promise((r) => fixtureServer.listen(0, "127.0.0.1", r));
+const fixturePort = fixtureServer.address().port;
+const fixtureUrl = `http://127.0.0.1:${fixturePort}`;
+
+const dataDir = mkdtempSync(join(tmpdir(), "liveboard-mcp-e2e-"));
+const liveboard = await startLiveboardServer({ dataDir, port: 0 });
+
+try {
+  // -------------------------------------------------------------------------
+  // 1. Modern 2026-07-28 client over Streamable HTTP (`/mcp`)
+  const modernClient = new Client(
+    { name: "liveboard-test-modern", version: "1.0.0" },
+    { versionNegotiation: { mode: { pin: "2026-07-28" } } },
+  );
+  await modernClient.connect(new StreamableHTTPClientTransport(new URL(liveboard.mcpUrl)));
+
+  const listed = await modernClient.listTools();
+  const expectedNames = Object.values(LIVEBOARD_MCP_TOOLS);
+  assert.deepEqual(
+    listed.tools.map((t) => t.name),
+    expectedNames,
+    "Tools must register in exact deterministic order",
+  );
+
+  // Create board, two pages, a divider, and reorder them
+  const createdBoard = await modernClient.callTool({
+    name: LIVEBOARD_MCP_TOOLS.MANAGE_PAGES,
+    arguments: { action: "create_board", title: "MCP Test App" },
+  });
+  assert.equal(createdBoard.isError, undefined);
+  const boardId = createdBoard.structuredContent.board.id;
+
+  const pg1 = (
+    await modernClient.callTool({
+      name: LIVEBOARD_MCP_TOOLS.MANAGE_PAGES,
+      arguments: { action: "create_page", boardId, title: "1 Marketing" },
+    })
+  ).structuredContent.page;
+  const div = (
+    await modernClient.callTool({
+      name: LIVEBOARD_MCP_TOOLS.MANAGE_PAGES,
+      arguments: { action: "create_divider", boardId, title: "App" },
+    })
+  ).structuredContent.page;
+  const pg2 = (
+    await modernClient.callTool({
+      name: LIVEBOARD_MCP_TOOLS.MANAGE_PAGES,
+      arguments: { action: "create_page", boardId, title: "2 Inside" },
+    })
+  ).structuredContent.page;
+
+  const reordered = await modernClient.callTool({
+    name: LIVEBOARD_MCP_TOOLS.MANAGE_PAGES,
+    arguments: { action: "reorder_pages", boardId, order: [pg2.id, div.id, pg1.id] },
+  });
+  assert.deepEqual(reordered.structuredContent.pageOrder, [pg2.id, div.id, pg1.id]);
+
+  // Capture a live screen onto pg1
+  const capRes = await modernClient.callTool({
+    name: LIVEBOARD_MCP_TOOLS.CAPTURE_SCREEN,
+    arguments: {
+      boardId,
+      pageId: pg1.id,
+      sectionTitle: "Desktop",
+      title: "Landing",
+      url: fixtureUrl,
+      width: 1280,
+      height: 800,
+    },
+  });
+  assert.equal(capRes.isError, undefined);
+  const screenId = capRes.structuredContent.screen.id;
+  const hashBefore = liveboard.store.getScreen(screenId).image.hash;
+
+  // Report viewer focus via HTTP (simulating browser) and verify liveboard_get_user_focus sees it!
+  await fetch(`${liveboard.url}/api/liveboard/focus`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ boardId, pageId: pg1.id, screenId, annotationId: null, mode: "focus" }),
+  });
+  const focusRes = await modernClient.callTool({
+    name: LIVEBOARD_MCP_TOOLS.GET_USER_FOCUS,
+    arguments: {},
+  });
+  assert.equal(focusRes.structuredContent.viewerConnected, true);
+  assert.equal(focusRes.structuredContent.focus.pageId, pg1.id);
+  assert.equal(focusRes.structuredContent.focus.screenId, screenId);
+  assert.equal(focusRes.structuredContent.focus.mode, "focus");
+
+  // Add a comment bubble with an arrow, inspect via liveboard_list_annotations + liveboard_get_annotation
+  const ann = liveboard.store.createAnnotation({
+    boardId,
+    screenId,
+    anchor: { x: 0.3, y: 0.25 },
+    author: "Ramos",
+    body: "Make this heading bolder",
+    markup: [
+      {
+        id: "mk_1",
+        kind: "arrow",
+        color: "#ef4444",
+        strokeWidth: 4,
+        from: { x: 0.3, y: 0.25 },
+        to: { x: 0.18, y: 0.14 },
+      },
+    ],
+  });
+
+  const listAnns = await modernClient.callTool({
+    name: LIVEBOARD_MCP_TOOLS.LIST_ANNOTATIONS,
+    arguments: { boardId, currentPageOnly: true },
+  });
+  assert.equal(listAnns.structuredContent.count, 1);
+  assert.equal(listAnns.structuredContent.annotations[0].id, ann.id);
+
+  const gotAnn = await modernClient.callTool({
+    name: LIVEBOARD_MCP_TOOLS.GET_ANNOTATION,
+    arguments: { annotationId: ann.id },
+  });
+  assert.equal(gotAnn.isError, undefined);
+  const imgBlock = gotAnn.content.find((c) => c.type === "image");
+  assert.ok(imgBlock, "liveboard_get_annotation must return cropped annotated PNG image block");
+  const cropDims = readPngDimensions(Buffer.from(imgBlock.data, "base64"));
+  assert.ok(cropDims && cropDims.width > 100 && cropDims.width < 2560, "Cropped PNG should be smaller than full 2x screen");
+
+  // Reply and resolve inside the bubble
+  const responded = await modernClient.callTool({
+    name: LIVEBOARD_MCP_TOOLS.RESPOND_ANNOTATION,
+    arguments: { annotationId: ann.id, reply: "Bumped font weight to 700", status: "resolved" },
+  });
+  assert.equal(responded.structuredContent.annotation.status, "resolved");
+  assert.equal(responded.structuredContent.annotation.replyCount, 1);
+
+  // Recapture in place after app changes -> hash changes, ID + annotation preserved!
+  fixtureVersion = 2;
+  const recap = await modernClient.callTool({
+    name: LIVEBOARD_MCP_TOOLS.CAPTURE_SCREEN,
+    arguments: { recaptureScreenId: screenId },
+  });
+  assert.equal(recap.structuredContent.refreshed, true);
+  assert.notEqual(liveboard.store.getScreen(screenId).image.hash, hashBefore, "Recapture must update image pixels");
+  assert.equal(liveboard.store.listAnnotations(boardId, { screenId }).length, 1, "Recapture must preserve annotations");
+
+  // Upload a local PNG by file path (never inline base64 in tool args)
+  const rawAsset = liveboard.store.readAsset(hashBefore);
+  const samplePngPath = join(dataDir, "sample-ios.png");
+  writeFileSync(samplePngPath, rawAsset.buffer);
+  const uploaded = await modernClient.callTool({
+    name: LIVEBOARD_MCP_TOOLS.UPLOAD_SCREEN,
+    arguments: { boardId, pageId: pg2.id, filePath: samplePngPath, title: "iOS Snapshot", scale: 2 },
+  });
+  assert.equal(uploaded.isError, undefined);
+  assert.equal(uploaded.structuredContent.screen.title, "iOS Snapshot");
+
+  // View full screen image
+  const imgRes = await modernClient.callTool({
+    name: LIVEBOARD_MCP_TOOLS.GET_SCREEN_IMAGE,
+    arguments: { screenId, annotated: false },
+  });
+  assert.ok(imgRes.content.some((c) => c.type === "image"));
+
+  // Recoverable domain error for unknown board (never crashes transport)
+  const missing = await modernClient.callTool({
+    name: LIVEBOARD_MCP_TOOLS.GET_BOARD,
+    arguments: { boardId: "brd_does_not_exist" },
+  });
+  assert.equal(missing.isError, true);
+
+  await modernClient.close();
+  console.log("PASS 1/5: Modern 2026-07-28 MCP client over HTTP (/mcp) exercised all 9 tools cleanly");
+
+  // -------------------------------------------------------------------------
+  // 2. Raw 2026-07-28 wire checks + DNS-rebinding Host/Origin guards
+  const discoverRes = await fetch(liveboard.mcpUrl, {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      accept: "application/json, text/event-stream",
+      "mcp-protocol-version": "2026-07-28",
+      "mcp-method": "server/discover",
+    },
+    body: JSON.stringify({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "server/discover",
+      params: {
+        _meta: {
+          "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+          "io.modelcontextprotocol/clientCapabilities": {},
+        },
+      },
+    }),
+  });
+  assert.equal(discoverRes.status, 200);
+  const discoverBody = await discoverRes.json();
+  assert.equal(discoverBody.result.resultType, "complete");
+  assert.equal(typeof discoverBody.result.ttlMs, "number");
+  assert.ok(discoverBody.result.supportedVersions.includes("2026-07-28"));
+
+  // subscriptions/listen explicitly rejected without opening SSE (`maxSubscriptions: 0`)
+  const listenRes = await fetch(liveboard.mcpUrl, {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      accept: "application/json, text/event-stream",
+      "mcp-protocol-version": "2026-07-28",
+      "mcp-method": "subscriptions/listen",
+    },
+    body: JSON.stringify({
+      jsonrpc: "2.0",
+      id: 2,
+      method: "subscriptions/listen",
+      params: {
+        _meta: {
+          "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+          "io.modelcontextprotocol/clientCapabilities": {},
+        },
+      },
+    }),
+  });
+  assert.notEqual(
+    listenRes.headers.get("content-type")?.includes("text/event-stream"),
+    true,
+    "subscriptions/listen must reject without opening SSE",
+  );
+  const listenBody = await listenRes.json();
+  assert.ok(listenBody.error, "subscriptions/listen must return JSON-RPC error");
+
+  // Evil Origin rejected with 403 before MCP dispatch
+  const evilOriginRes = await fetch(liveboard.mcpUrl, {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      origin: "https://evil.example.com",
+    },
+    body: "{}",
+  });
+  assert.equal(evilOriginRes.status, 403, "Non-localhost Origin must be rejected with 403");
+  console.log("PASS 2/5: Raw 2026-07-28 wire invariants, listen rejection, and 403 Origin guard verified");
+
+  // -------------------------------------------------------------------------
+  // 3. Legacy 2025-11-25 client compatibility over `/mcp`
+  const legacyClient = new Client(
+    { name: "liveboard-test-legacy", version: "1.0.0" },
+    { versionNegotiation: { mode: "legacy" } },
+  );
+  await legacyClient.connect(new StreamableHTTPClientTransport(new URL(liveboard.mcpUrl)));
+  const legacyTools = await legacyClient.listTools();
+  assert.equal(legacyTools.tools.length, expectedNames.length);
+  const legacyBoard = await legacyClient.callTool({
+    name: LIVEBOARD_MCP_TOOLS.GET_BOARD,
+    arguments: { boardId },
+  });
+  assert.equal(legacyBoard.isError, undefined);
+  await legacyClient.close();
+  console.log("PASS 3/5: Legacy 2025-11-25 MCP client compatibility verified over /mcp");
+
+  // -------------------------------------------------------------------------
+  // 4. Real child-process stdio transport (`node packages/server/src/cli.ts mcp`)
+  const stdioTransport = new StdioClientTransport({
+    command: process.execPath,
+    args: [join(root, "packages/server/src/cli.ts"), "mcp", "--server", liveboard.url],
+    stderr: "pipe",
+  });
+  const stdioClient = new Client({ name: "liveboard-test-stdio", version: "1.0.0" });
+  await stdioClient.connect(stdioTransport);
+  const stdioTools = await stdioClient.listTools();
+  assert.equal(stdioTools.tools.length, expectedNames.length);
+  const stdioBoard = await stdioClient.callTool({
+    name: LIVEBOARD_MCP_TOOLS.GET_BOARD,
+    arguments: { boardId },
+  });
+  assert.equal(stdioBoard.structuredContent.board.id, boardId);
+  await stdioClient.close();
+  console.log("PASS 4/5: Real child-process stdio transport (liveboard mcp) verified with clean stdout");
+
+  // -------------------------------------------------------------------------
+  // 5. Zero-friction MCP auto-installer across Claude, Codex, Cursor, Antigravity
+  const fakeHome = mkdtempSync(join(tmpdir(), "liveboard-mcp-install-"));
+  try {
+    mkdirSync(join(fakeHome, ".claude"), { recursive: true });
+    mkdirSync(join(fakeHome, ".codex"), { recursive: true });
+    mkdirSync(join(fakeHome, ".cursor"), { recursive: true });
+    mkdirSync(join(fakeHome, ".gemini"), { recursive: true });
+    writeFileSync(
+      join(fakeHome, ".claude.json"),
+      JSON.stringify({ mcpServers: { existing: { command: "echo" } } }, null, 2),
+    );
+    writeFileSync(
+      join(fakeHome, ".codex", "config.toml"),
+      `model = "o3"\n\n[mcp_servers.paper]\ncommand = "/bin/paper"\nargs = [ "mcp" ]\n`,
+    );
+    writeFileSync(join(fakeHome, ".cursor", "mcp.json"), `{"mcpServers":{}}\n`);
+    writeFileSync(join(fakeHome, ".gemini", "settings.json"), `{"theme":"dark"}\n`);
+
+    const first = installLiveboardMcp({ agents: "auto", transport: "stdio", homeDir: fakeHome });
+    assert.equal(first.length, 4);
+    assert.ok(first.every((r) => r.status === "installed"));
+
+    const claudeCfg = JSON.parse(readFileSync(join(fakeHome, ".claude.json"), "utf8"));
+    assert.ok(claudeCfg.mcpServers.existing, "Must preserve existing MCP entries");
+    assert.ok(claudeCfg.mcpServers.liveboard.args.includes("mcp"));
+
+    const codexToml = readFileSync(join(fakeHome, ".codex", "config.toml"), "utf8");
+    assert.ok(codexToml.includes("[mcp_servers.paper]"), "Must preserve existing Codex servers");
+    assert.ok(codexToml.includes("[mcp_servers.liveboard]"), "Must add liveboard section");
+
+    // Re-running with http transport updates idempotently without duplicating sections
+    const second = installLiveboardMcp({
+      agents: "auto",
+      transport: "http",
+      httpUrl: "http://127.0.0.1:47910/mcp",
+      homeDir: fakeHome,
+    });
+    assert.ok(second.every((r) => r.status === "updated"));
+    const codexToml2 = readFileSync(join(fakeHome, ".codex", "config.toml"), "utf8");
+    assert.equal(codexToml2.match(/\[mcp_servers\.liveboard\]/gu)?.length, 1);
+    assert.ok(codexToml2.includes('url = "http://127.0.0.1:47910/mcp"'));
+  } finally {
+    rmSync(fakeHome, { recursive: true, force: true });
+  }
+  console.log("PASS 5/5: Zero-friction MCP auto-installer verified across Claude, Codex, Cursor, Antigravity");
+
+  console.log("\nALL 5/5 MCP VERIFICATION CHECKS PASSED.");
+} finally {
+  await liveboard.close();
+  await new Promise((r) => fixtureServer.close(r));
+  rmSync(dataDir, { recursive: true, force: true });
+}

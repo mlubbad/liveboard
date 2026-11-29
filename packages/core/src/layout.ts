@@ -39,14 +39,20 @@ export interface BoardLayout {
 
 export const DEFAULT_PAGE_ID = "__default__" as const;
 
-/** Ordered active Pages in a board; synthesizes one default page for legacy single-canvas boards. */
+export function isDividerPage(page: Page): boolean {
+  return page.kind === "divider";
+}
+
+/** Ordered active Pages (and dividers) in a board; synthesizes one default page for legacy single-canvas boards. */
 export function resolveBoardPages(snapshot: BoardSnapshot): readonly Page[] {
   const active = (snapshot.pages ?? []).filter((p) => p.deletedAt === null);
-  if (active.length === 0) {
+  const canvasPages = active.filter((p) => p.kind !== "divider");
+  if (canvasPages.length === 0) {
     return [
       {
         id: DEFAULT_PAGE_ID,
         boardId: snapshot.board.id,
+        kind: "page",
         title: snapshot.board.name,
         description: snapshot.board.description,
         sectionOrder: snapshot.board.sectionOrder,
@@ -75,7 +81,8 @@ export function orderedSectionsForPage(
 ): Section[] {
   const active = snapshot.sections.filter((s) => s.deletedAt === null);
   const pages = resolveBoardPages(snapshot);
-  const hasRealPages = (snapshot.pages ?? []).some((p) => p.deletedAt === null);
+  const canvasPages = pages.filter((p) => p.kind !== "divider");
+  const hasRealPages = (snapshot.pages ?? []).some((p) => p.deletedAt === null && p.kind !== "divider");
 
   let filtered: Section[];
   let orderList: readonly string[];
@@ -84,8 +91,8 @@ export function orderedSectionsForPage(
     filtered = active;
     orderList = snapshot.board.sectionOrder;
   } else {
-    const firstRealPageId = pages[0]?.id ?? null;
-    const targetPage = pages.find((p) => p.id === pageId) ?? null;
+    const firstRealPageId = canvasPages[0]?.id ?? null;
+    const targetPage = canvasPages.find((p) => p.id === pageId) ?? null;
     filtered = active.filter((s) =>
       s.pageId === pageId || (s.pageId === null && pageId === firstRealPageId),
     );

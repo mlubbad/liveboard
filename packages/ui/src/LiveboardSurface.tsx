@@ -6,6 +6,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Maximize, Minus, Moon, PanelLeftOpen, Plus, Sun } from "lucide-react";
 import {
   DEFAULT_PAGE_ID,
+  isDividerPage,
   layoutBoard,
   orderedSectionsForPage,
   resolveBoardPages,
@@ -15,6 +16,7 @@ import {
   type Camera,
   type LiveboardEvent,
   type LiveboardHost,
+  type ScreenActivity,
   type ScreenAnnotation,
   type ThemeMode,
   type ViewMode,
@@ -104,6 +106,7 @@ export function LiveboardSurface({
   const [showResolved, setShowResolved] = useState(false);
   const [selectedScreenId, setSelectedScreenId] = useState<string | null>(null);
   const [restoredCamera, setRestoredCamera] = useState<Camera | null>(null);
+  const [activeActivities, setActiveActivities] = useState<readonly ScreenActivity[]>([]);
 
   const canvasHandleRef = useRef<CanvasHandle | null>(null);
   const zoomReadoutRef = useRef<HTMLSpanElement | null>(null);
@@ -143,13 +146,13 @@ export function LiveboardSurface({
   }, [activeTool, viewMode.kind]);
 
   useEffect(() => {
-    if (boardId !== undefined && boardId !== activeBoardId) {
+    if (boardId && boardId !== activeBoardIdRef.current) {
       setActiveBoardId(boardId);
       setActivePageId(null);
       setViewMode({ kind: "canvas" });
       setRestoredCamera(null);
     }
-  }, [boardId, activeBoardId]);
+  }, [boardId]);
 
   const loadAll = useCallback(
     async (wantedBoardId: string | null) => {
@@ -223,18 +226,48 @@ export function LiveboardSurface({
   const snapshot = loadState.kind === "ready" ? loadState.snapshot : null;
   const boards = loadState.kind === "ready" ? loadState.boards : [];
   const pages = useMemo(() => (snapshot ? resolveBoardPages(snapshot) : []), [snapshot]);
-  pagesCountRef.current = pages.length;
+  const canvasPages = useMemo(() => pages.filter((p) => !isDividerPage(p)), [pages]);
+  pagesCountRef.current = canvasPages.length;
   const resolvedPageId = useMemo(() => {
-    if (activePageId && pages.some((p) => p.id === activePageId)) return activePageId;
-    return pages[0]?.id ?? DEFAULT_PAGE_ID;
-  }, [activePageId, pages]);
+    if (activePageId && canvasPages.some((p) => p.id === activePageId)) return activePageId;
+    return canvasPages[0]?.id ?? DEFAULT_PAGE_ID;
+  }, [activePageId, canvasPages]);
   const activePage = useMemo(
-    () => pages.find((p) => p.id === resolvedPageId) ?? null,
-    [pages, resolvedPageId],
+    () => canvasPages.find((p) => p.id === resolvedPageId) ?? null,
+    [canvasPages, resolvedPageId],
   );
-  const hasMultiplePages = pages.length > 1;
+  const hasMultiplePages = canvasPages.length > 1;
   const sidebarOpen =
     sidebarPref === "open" || (sidebarPref === "auto" && hasMultiplePages);
+
+  // Subscribe to automatic server-owned screen working indicators (capture/refresh in progress).
+  useEffect(() => {
+    if (!host.subscribeActivity) return;
+    return host.subscribeActivity((list) => setActiveActivities(list));
+  }, [host]);
+
+  const activityByScreen = useMemo(() => {
+    const map = new Map<string, ScreenActivity>();
+    for (const item of activeActivities) map.set(item.screenId, item);
+    return map;
+  }, [activeActivities]);
+
+  // Report live viewer focus to the server so agents know what Page/Screen the human is viewing.
+  const lastFocusKeyRef = useRef<string>("");
+  useEffect(() => {
+    if (!snapshot || !host.reportFocus) return;
+    const payload = {
+      boardId: snapshot.board.id,
+      pageId: resolvedPageId === DEFAULT_PAGE_ID ? null : resolvedPageId,
+      screenId: viewMode.kind === "focus" ? viewMode.screenId : selectedScreenId,
+      annotationId: null,
+      mode: viewMode.kind,
+    } as const;
+    const key = `${payload.boardId}|${payload.pageId ?? ""}|${payload.screenId ?? ""}|${payload.mode}`;
+    if (key === lastFocusKeyRef.current) return;
+    lastFocusKeyRef.current = key;
+    host.reportFocus(payload);
+  }, [host, resolvedPageId, selectedScreenId, snapshot?.board.id, viewMode]);
 
   const layout = useMemo(
     () => (snapshot ? layoutBoard(snapshot, resolvedPageId) : null),
@@ -261,6 +294,9 @@ export function LiveboardSurface({
     if (!snapshot) return [];
     const activeScreens = snapshot.screens.filter((s) => s.deletedAt === null);
     return pages.map((page) => {
+      if (isDividerPage(page)) {
+        return { page, sections: [], screenCount: 0, openAnnotationCount: 0 };
+      }
       const sections = orderedSectionsForPage(snapshot, page.id);
       const sectionIds = new Set(sections.map((s) => s.id));
       let screenCount = 0;
@@ -576,6 +612,7 @@ export function LiveboardSurface({
                   key={`${snapshot.board.id}:${resolvedPageId}`}
                   layout={layout}
                   annotationsByScreen={annotationsByScreen}
+                  activityByScreen={activityByScreen}
                   activeTool={activeTool}
                   drawColor={drawColor}
                   showResolved={showResolved}
@@ -620,6 +657,7 @@ export function LiveboardSurface({
                 screen={focusedScreen}
                 screens={orderedScreens}
                 annotations={annotationsByScreen.get(focusedScreen.id) ?? []}
+                activity={activityByScreen.get(focusedScreen.id) ?? null}
                 activeTool={activeTool}
                 drawColor={drawColor}
                 showResolved={showResolved}
