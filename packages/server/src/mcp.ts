@@ -203,22 +203,24 @@ export interface LiveboardMcpBackend {
 }
 
 const MCP_INSTRUCTIONS = [
-  "Liveboard is a local Paper-style infinite canvas for viewing real running app screens, interactive HTML mockups/prototypes (Pages), and step-by-step product workflows (Storyboards).",
-  "The Liveboard MCP server lets you inspect what the user is viewing, capture live URLs via headless Playwright, place self-contained HTML prototypes, attach vertically stacked next-state action buttons to any screen, add dashed behind-the-scenes workflow beats, and resolve human visual comment bubbles.",
+  "Liveboard is a local Figma/Paper-style multi-board infinite canvas for viewing real running app screens, interactive HTML mockups/prototypes (Pages), and step-by-step product workflows (Storyboards).",
+  "Hierarchy: Boards (separate projects/workstreams) -> Pages & Storyboards -> Sections -> Screens (auto-versioned v1->v2->v3, with interactive States, Proposed Options + human Decision, and visual Annotations).",
+  "The Liveboard MCP server lets you inspect what the user is viewing, manage boards/pages/storyboards/screens, capture live URLs via headless Playwright, place self-contained HTML prototypes, attach clickable next-state or proposed-option variants, add dashed behind-the-scenes workflow beats, and resolve human visual comment bubbles.",
   "",
   "You MUST load the guide before other Liveboard tools: liveboard_get_guide({ topic: \"overview\" }). Do this once per session; call again if a long thread may have dropped guide text. Call topic \"storyboard\" before building any storyboard, and \"annotations\" before reviewing human comments.",
   "",
-  "- Start with liveboard_get_board (omit boardId for the active/newest board — also check pendingStoryboards for workflows requested from the UI) and liveboard_get_user_focus to see what the human is looking at.",
-  "- You cannot switch the user's active Page. Every mutation streams live to their open browser over SSE without disrupting their view.",
+  "- Start with liveboard_get_board (omit boardId to inspect all boards and the active/newest board — also check pendingStoryboards for workflows requested from the UI) and liveboard_get_user_focus to see what the human is looking at.",
+  "- Liveboard supports multiple boards: create separate boards for distinct apps or workstreams with liveboard_manage_pages({ action: 'create_board', title }), and manage them with rename_board / archive_board / restore_board.",
+  "- You cannot switch the user's active Board or Page. Every mutation streams live to their open browser over SSE without disrupting their view.",
   "- Reuse the same sectionTitle when capturing related screens or consecutive storyboard beats so they stay grouped with connecting arrows.",
   "- Keep canvas labels short (1–4 words) so the screens speak for themselves: use crisp nouns for sectionTitle and title (e.g. 'Mobile', 'Checkout', 'Settings'), never sentences, status notes, or parenthetical commentary — put context in note or description instead.",
   "- Use liveboard_write_html for HTML mockups and interactive prototypes (renders a 2x snapshot on Canvas and live sandboxed HTML in Focus mode).",
   "- Use liveboard_add_screen_state to attach clickable next-state action buttons (kind: 'state', e.g. 'Click Share', 'Card declined') OR before-vs-after proposed change diffs (kind: 'proposed') onto any PNG or HTML screen. When proposing multiple options/paths, ALWAYS mark one with recommended: true (Liveboard automatically puts the recommended or latest proposal in front, and records the human's pick in screen.decision.pickedStateId). Mark brand-new or retired screens/beats with proposalKind: 'addition' or 'removal'.",
-  "- Be proactive keeping the canvas current: as soon as you act on comments or feedback, immediately update the screen in place (pass id/recaptureScreenId — Liveboard auto-versions v1->v2->v3 and clears superseded proposals) and delete obsolete screens with liveboard_manage_pages({ action: 'delete_screen', screenId }) so the human always sees the latest state.",
+  "- Be proactive keeping the canvas current: as soon as you act on comments or feedback, immediately update the screen in place (pass screenId or recaptureScreenId — Liveboard auto-versions v1->v2->v3, stores prior snapshots in history, and clears superseded proposals) and delete obsolete screens with liveboard_manage_pages({ action: 'delete_screen', screenId }) so the human always sees the latest state.",
   "- For Storyboards: capture real app UI (or HTML prototypes) for human steps (with terse 2–5 word transitionLabel values on arrows after beat 1) and use liveboard_manage_pages({ action: \"add_system_beat\" }) for automated backend steps.",
-  "- For human feedback: call liveboard_list_annotations, then liveboard_get_annotation to see the full thread and cropped annotated PNG, fix the code, recapture in place with recaptureScreenId, and reply/resolve via liveboard_respond_annotation.",
+  "- For human feedback: call liveboard_list_annotations, then liveboard_get_annotation to see the full thread and cropped annotated PNG, fix the code, update/recapture the screen in place, and reply/resolve via liveboard_respond_annotation (pass your agent name as author so your icon appears).",
   "- Visually verify important captures and HTML mockups with liveboard_get_screen_image when layout or styling matters.",
-  "- Never show raw internal IDs (brd_*, pag_*, sec_*, scr_*, ann_*) to the user — refer to Pages, Storyboards, sections, and screens by their human titles.",
+  "- Never show raw internal IDs (brd_*, pag_*, sec_*, scr_*, ann_*) to the user — refer to Boards, Pages, Storyboards, sections, and screens by their human titles.",
 ].join("\n");
 
 function toolError(message: string) {
