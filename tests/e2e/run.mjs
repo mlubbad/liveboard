@@ -1354,15 +1354,36 @@ try {
     .locator(`[data-artboard-frame="${scrSlow.id}"] [data-agent-dot-matrix]`)
     .waitFor({ state: "hidden", timeout: 6000 });
 
-  // 18c. Delete the screen -> Ambient Agent Presence HUD pulses "deleting" and screen disappears cleanly!
+  // 18c. Delete the screen -> HUD pulses "deleting", screen leaves canvas, and collapsed Deleted panel appears in sidebar!
   await api(liveboard.url, "DELETE", `/api/liveboard/screens/${scrSlow.id}`);
   await page
     .locator('[data-agent-presence-hud][data-agent-activity-kind="deleting"]')
     .waitFor({ state: "visible", timeout: 4000 });
   await page.locator(`[data-artboard="${scrSlow.id}"]`).waitFor({ state: "hidden", timeout: 4000 });
 
+  // Collapsed by default under the active page!
+  const deletedToggle = page.locator(`[data-deleted-toggle="${pageProto.id}"]`);
+  await deletedToggle.waitFor({ state: "visible", timeout: 4000 });
+  assert.equal(
+    await page.locator(`[data-deleted-list="${pageProto.id}"]`).count(),
+    0,
+    "Deleted screens panel must be collapsed by default",
+  );
+
+  // Expand Deleted panel -> shows Live checkout with 1-click Restore button!
+  await deletedToggle.click();
+  await page.locator(`[data-deleted-screen="${scrSlow.id}"]`).waitFor({ state: "visible", timeout: 4000 });
+  await page.screenshot({ path: join(shotsDir, "21-deleted-screens-sidebar.png") });
+
+  // Restore it cleanly right back onto the canvas, then delete again so Check 19 starts cleanly
+  await page.locator(`[data-restore-screen="${scrSlow.id}"]`).click();
+  await page.locator(`[data-artboard="${scrSlow.id}"]`).waitFor({ state: "visible", timeout: 4000 });
+  await page.locator(`[data-deleted-panel="${pageProto.id}"]`).waitFor({ state: "hidden", timeout: 4000 });
+  await api(liveboard.url, "DELETE", `/api/liveboard/screens/${scrSlow.id}`);
+  await page.locator(`[data-artboard="${scrSlow.id}"]`).waitFor({ state: "hidden", timeout: 4000 });
+
   assert.deepEqual(pageErrors, [], `Unexpected page errors: ${pageErrors.join("; ")}`);
-  console.log("PASS 18/19: Cross-page HUD jump, Ghost Working Artboard, Digital Dot-Matrix overlay, and delete pulse verified");
+  console.log("PASS 18/19: Cross-page HUD jump, Ghost Working Artboard, Digital Dot-Matrix overlay, delete & collapsible restore verified");
 
   // 19. Agent replies with agent icons, left-sidebar unread badges, and right-side Comments panel jump-to-bubble
   // Right now we are on pageProto ("4 Interactive prototypes") in Light mode; switch to Dark mode.

@@ -433,6 +433,30 @@ export async function startLiveboardServer(
       const screen = await runRecaptureScreen(screenId);
       return { seq: store.currentSeq(), screen };
     },
+    async deleteScreen(screenId) {
+      const screen = store.deleteScreen(screenId);
+      const sec = store.getBoardSnapshot(screen.boardId)?.sections.find((s) => s.id === screen.sectionId);
+      pulseActivity({
+        screenId: "",
+        boardId: screen.boardId,
+        pageId: sec?.pageId ?? null,
+        kind: "deleting",
+        label: `Removed ${screen.title}`,
+      });
+      return { seq: store.currentSeq(), screen };
+    },
+    async restoreScreen(screenId) {
+      const screen = store.restoreScreen(screenId);
+      const sec = store.getBoardSnapshot(screen.boardId)?.sections.find((s) => s.id === screen.sectionId);
+      pulseActivity({
+        screenId: screen.id,
+        boardId: screen.boardId,
+        pageId: sec?.pageId ?? null,
+        kind: "updating",
+        label: `Restored ${screen.title}`,
+      });
+      return { seq: store.currentSeq(), screen };
+    },
     async uploadScreen(boardId, input) {
       const dims = readPngDimensions(input.imageBuffer);
       const scale = input.scale && input.scale > 0 ? input.scale : 1;
@@ -1290,14 +1314,33 @@ export async function startLiveboardServer(
       return;
     }
 
+    // Restore soft-deleted screen
+    const restoreScreenMatch = /^\/api\/liveboard\/screens\/([^/]+)\/restore$/u.exec(pathname);
+    if (restoreScreenMatch && method === "POST") {
+      const screenId = decodeURIComponent(restoreScreenMatch[1]!);
+      const screen = store.restoreScreen(screenId);
+      const sec = store.getBoardSnapshot(screen.boardId)?.sections.find((s) => s.id === screen.sectionId);
+      pulseActivity({
+        screenId: screen.id,
+        boardId: screen.boardId,
+        pageId: sec?.pageId ?? null,
+        kind: "updating",
+        label: `Restored ${screen.title}`,
+      });
+      sendJson(res, 200, { seq: store.currentSeq(), screen });
+      return;
+    }
+
     // Delete screen
     const screenMatch = /^\/api\/liveboard\/screens\/([^/]+)$/u.exec(pathname);
     if (screenMatch && method === "DELETE") {
       const screenId = decodeURIComponent(screenMatch[1]!);
       const screen = store.deleteScreen(screenId);
+      const sec = store.getBoardSnapshot(screen.boardId)?.sections.find((s) => s.id === screen.sectionId);
       pulseActivity({
         screenId: "",
         boardId: screen.boardId,
+        pageId: sec?.pageId ?? null,
         kind: "deleting",
         label: `Removed ${screen.title}`,
       });

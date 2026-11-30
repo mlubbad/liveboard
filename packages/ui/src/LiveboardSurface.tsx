@@ -121,10 +121,24 @@ function applyEventToSnapshot(
     }
     case "screen": {
       if (payload.record.boardId !== snapshot.board.id) return { ...snapshot, seq: nextSeq };
-      const filtered = snapshot.screens.filter((s) => s.id !== payload.record.id);
-      const next =
-        payload.record.deletedAt === null ? [...filtered, payload.record] : filtered;
-      return { ...snapshot, seq: nextSeq, screens: next };
+      const filteredActive = snapshot.screens.filter((s) => s.id !== payload.record.id);
+      const filteredDeleted = (snapshot.deletedScreens ?? []).filter(
+        (s) => s.id !== payload.record.id,
+      );
+      if (payload.record.deletedAt === null) {
+        return {
+          ...snapshot,
+          seq: nextSeq,
+          screens: [...filteredActive, payload.record],
+          deletedScreens: filteredDeleted,
+        };
+      }
+      return {
+        ...snapshot,
+        seq: nextSeq,
+        screens: filteredActive,
+        deletedScreens: [payload.record, ...filteredDeleted],
+      };
     }
     case "annotation": {
       if (payload.record.boardId !== snapshot.board.id) return { ...snapshot, seq: nextSeq };
@@ -516,6 +530,7 @@ export function LiveboardSurface({
   const pageNavEntries = useMemo<readonly PageNavEntry[]>(() => {
     if (!snapshot) return [];
     const activeScreens = snapshot.screens.filter((s) => s.deletedAt === null);
+    const allDeleted = snapshot.deletedScreens ?? [];
     return pages.map((page) => {
       if (isDividerPage(page)) {
         return {
@@ -527,12 +542,14 @@ export function LiveboardSurface({
           unreadBySection: new Map<string, number>(),
           proposalCount: 0,
           proposalsBySection: new Map<string, number>(),
+          deletedScreens: [],
         };
       }
       const sections = orderedSectionsForPage(snapshot, page.id);
       const sectionIds = new Set(sections.map((s) => s.id));
       const unreadBySection = new Map<string, number>();
       const proposalsBySection = new Map<string, number>();
+      const deletedScreens = allDeleted.filter((sc) => sectionIds.has(sc.sectionId));
       let screenCount = 0;
       let openAnnotationCount = 0;
       let unreadReplyCount = 0;
@@ -564,6 +581,7 @@ export function LiveboardSurface({
         unreadBySection,
         proposalCount,
         proposalsBySection,
+        deletedScreens,
       };
     });
   }, [annotationsByScreen, pages, snapshot, unreadAnnotationIds]);
@@ -951,6 +969,13 @@ export function LiveboardSurface({
                     setActiveSectionId(sectionId);
                     canvasHandleRef.current?.jumpToSection(sectionId);
                   }}
+                  onRestoreScreen={
+                    host.restoreScreen
+                      ? (screenId) => {
+                          void host.restoreScreen!(screenId);
+                        }
+                      : undefined
+                  }
                   onCreatePage={host.createPage ? handleCreatePage : undefined}
                   onCreateStoryboard={host.createPage ? handleCreateStoryboard : undefined}
                   onOpenConnectAgents={

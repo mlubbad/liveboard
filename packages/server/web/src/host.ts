@@ -219,6 +219,26 @@ export function createStandaloneHost(baseUrl = ""): LiveboardHost {
       return data.screen;
     },
 
+    async deleteScreen(screenId: string): Promise<Screen> {
+      const res = await fetch(
+        `${prefix}/api/liveboard/screens/${encodeURIComponent(screenId)}`,
+        { method: "DELETE" },
+      );
+      if (!res.ok) throw new Error(`Failed to delete screen (HTTP ${res.status})`);
+      const data = (await res.json()) as { screen: Screen };
+      return data.screen;
+    },
+
+    async restoreScreen(screenId: string): Promise<Screen> {
+      const res = await fetch(
+        `${prefix}/api/liveboard/screens/${encodeURIComponent(screenId)}/restore`,
+        { method: "POST" },
+      );
+      if (!res.ok) throw new Error(`Failed to restore screen (HTTP ${res.status})`);
+      const data = (await res.json()) as { screen: Screen };
+      return data.screen;
+    },
+
     async getAgentConnections(): Promise<AgentConnectionsStatus> {
       const res = await fetch(`${prefix}/api/liveboard/mcp/status`);
       if (!res.ok) throw new Error(`Failed to load agent status (HTTP ${res.status})`);

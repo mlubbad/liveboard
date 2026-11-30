@@ -220,6 +220,28 @@ try {
   });
   assert.equal(uploaded.isError, undefined);
   assert.equal(uploaded.structuredContent.screen.title, "iOS Snapshot");
+  const uploadedId = uploaded.structuredContent.screen.id;
+
+  // Agent can soft-delete a screen and restore it cleanly over MCP
+  const delScreenRes = await modernClient.callTool({
+    name: LIVEBOARD_MCP_TOOLS.MANAGE_PAGES,
+    arguments: { action: "delete_screen", screenId: uploadedId },
+  });
+  assert.equal(delScreenRes.isError, undefined);
+  assert.equal(delScreenRes.structuredContent.deletedScreenId, uploadedId);
+  assert.equal(delScreenRes.structuredContent.recoverable, true);
+  assert.equal(liveboard.store.getScreen(uploadedId), null, "Deleted screen should leave active screens");
+  assert.ok(
+    liveboard.store.getBoardSnapshot(boardId).deletedScreens.some((s) => s.id === uploadedId),
+    "Deleted screen must appear in BoardSnapshot.deletedScreens",
+  );
+  const restoreRes = await modernClient.callTool({
+    name: LIVEBOARD_MCP_TOOLS.MANAGE_PAGES,
+    arguments: { action: "restore_screen", screenId: uploadedId },
+  });
+  assert.equal(restoreRes.isError, undefined);
+  assert.equal(restoreRes.structuredContent.restoredScreenId, uploadedId);
+  assert.ok(liveboard.store.getScreen(uploadedId), "Restored screen must return to active screens");
 
   // Write an HTML prototype screen + attach clickable next-state action buttons (inline HTML + jump link)
   const htmlRes = await modernClient.callTool({

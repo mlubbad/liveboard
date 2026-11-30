@@ -74,6 +74,10 @@ export interface LiveboardHost {
   subscribeActivity?(listener: (active: readonly ScreenActivity[]) => void): () => void;
   /** Re-run a screen's saved captureSpec in place without moving it or deleting annotations. */
   recaptureScreen?(screenId: string): Promise<Screen>;
+  /** Soft-delete a screen (moves it into the collapsible Deleted panel for that page). */
+  deleteScreen?(screenId: string): Promise<Screen>;
+  /** Restore a soft-deleted screen back onto its page/section. */
+  restoreScreen?(screenId: string): Promise<Screen>;
   /** Inspect local agent MCP connection status (for the "Connect your agent" modal). */
   getAgentConnections?(): Promise<AgentConnectionsStatus>;
   /** One-click auto-install Liveboard MCP for a local agent harness. */

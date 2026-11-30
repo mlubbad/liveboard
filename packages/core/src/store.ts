@@ -335,10 +335,13 @@ export class LiveboardStore {
     const screens = [...this.screens.values()].filter(
       (s) => s.boardId === boardId && s.deletedAt === null,
     );
+    const deletedScreens = [...this.screens.values()]
+      .filter((s) => s.boardId === boardId && s.deletedAt !== null)
+      .sort((a, b) => (b.deletedAt ?? "").localeCompare(a.deletedAt ?? ""));
     const annotations = [...this.annotations.values()].filter(
       (a) => a.boardId === boardId && a.deletedAt === null,
     );
-    return { seq: this.seq, board, pages, sections, screens, annotations };
+    return { seq: this.seq, board, pages, sections, screens, deletedScreens, annotations };
   }
 
   createBoard(input: CreateBoardInput): Board {
@@ -823,6 +826,39 @@ export class LiveboardStore {
       });
     }
     return deleted;
+  }
+
+  restoreScreen(screenId: string): Screen {
+    const current = this.screens.get(screenId);
+    if (!current) {
+      throw new Error(`Screen "${screenId}" not found.`);
+    }
+    if (current.deletedAt === null) {
+      return current;
+    }
+    const now = new Date().toISOString();
+    let targetSection = this.sections.get(current.sectionId);
+    if (!targetSection || targetSection.deletedAt !== null) {
+      targetSection = this.ensureDefaultSection(current.boardId, "Screens");
+    }
+    const restored: Screen = {
+      ...current,
+      sectionId: targetSection.id,
+      deletedAt: null,
+      updatedAt: now,
+    };
+    this.append({ kind: "screen", record: restored });
+    if (!targetSection.screenOrder.includes(screenId)) {
+      this.append({
+        kind: "section",
+        record: {
+          ...targetSection,
+          screenOrder: [...targetSection.screenOrder, screenId],
+          updatedAt: now,
+        },
+      });
+    }
+    return restored;
   }
 
   getScreen(screenId: string): Screen | null {

@@ -4,16 +4,20 @@
 import { useEffect, useRef, useState } from "react";
 import {
   IconCheck,
+  IconChevron,
   IconComment,
   IconCommentFill,
+  IconDiffDeleted,
   IconFileText,
   IconGear,
   IconMap,
   IconMoon,
   IconPlus,
+  IconReload,
   IconSidebarLeft,
   IconSun,
   IconSymbolDiffstat,
+  IconTrash,
   IconWaiting,
   IconWorkflow,
 } from "@pierre/icons";
@@ -23,6 +27,7 @@ import {
   type AgentHarnessId,
   type BoardSummary,
   type Page,
+  type Screen,
   type Section,
   type ThemeMode,
 } from "@liveboard/core";
@@ -37,6 +42,7 @@ export interface PageNavEntry {
   readonly unreadBySection: ReadonlyMap<string, number>;
   readonly proposalCount: number;
   readonly proposalsBySection: ReadonlyMap<string, number>;
+  readonly deletedScreens: readonly Screen[];
 }
 
 /** Explicit inline page-creation form state — never inferred from booleans. */
@@ -67,6 +73,7 @@ export function PagesSidebar({
   onSelectBoard,
   onSelectPage,
   onJumpToSection,
+  onRestoreScreen,
   onCreatePage,
   onCreateStoryboard,
   onOpenConnectAgents,
@@ -87,6 +94,7 @@ export function PagesSidebar({
   onSelectBoard: (boardId: string) => void;
   onSelectPage: (pageId: string) => void;
   onJumpToSection: (sectionId: string) => void;
+  onRestoreScreen?: (screenId: string) => void;
   onCreatePage?: (title: string) => Promise<void>;
   onCreateStoryboard?: (title: string, requestPrompt: string | null) => Promise<void>;
   onOpenConnectAgents?: () => void;
@@ -101,6 +109,9 @@ export function PagesSidebar({
   const [addStoryboardState, setAddStoryboardState] = useState<AddStoryboardState>({
     kind: "idle",
   });
+  const [deletedOpenByPage, setDeletedOpenByPage] = useState<Readonly<Record<string, boolean>>>({});
+  const toggleDeletedForPage = (pageId: string) =>
+    setDeletedOpenByPage((prev) => ({ ...prev, [pageId]: !prev[pageId] }));
   const [settingsOpen, setSettingsOpen] = useState(false);
   const settingsWrapRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
@@ -413,51 +424,106 @@ export function PagesSidebar({
                 </span>
               </button>
 
-              {isActive && entry.sections.length > 1 && (
+              {isActive && (entry.sections.length > 1 || entry.deletedScreens.length > 0) && (
                 <div className="lb-sidebar-subsections">
-                  {entry.sections.map((sec) => {
-                    const isSecActive = sec.id === activeSectionId;
-                    const secUnread = entry.unreadBySection.get(sec.id) ?? 0;
-                    const secProposals = entry.proposalsBySection.get(sec.id) ?? 0;
-                    return (
+                  {entry.sections.length > 1 &&
+                    entry.sections.map((sec) => {
+                      const isSecActive = sec.id === activeSectionId;
+                      const secUnread = entry.unreadBySection.get(sec.id) ?? 0;
+                      const secProposals = entry.proposalsBySection.get(sec.id) ?? 0;
+                      return (
+                        <button
+                          key={sec.id}
+                          type="button"
+                          className={`lb-sidebar-sub-row ${isSecActive ? "lb-sidebar-sub-row-active" : ""}`}
+                          data-sidebar-section={sec.id}
+                          data-sidebar-section-active={isSecActive ? "1" : undefined}
+                          aria-current={isSecActive ? "location" : undefined}
+                          onClick={() => onJumpToSection(sec.id)}
+                        >
+                          <span className="lb-sidebar-sub-dot" aria-hidden="true" />
+                          <span className="lb-sidebar-sub-title">{sec.title}</span>
+                          {(secProposals > 0 || secUnread > 0) && (
+                            <span className="lb-sidebar-sub-meta">
+                              {secProposals > 0 && (
+                                <span
+                                  className="lb-sidebar-diff-count"
+                                  data-section-proposal-count={sec.id}
+                                  title={`${secProposals} proposed ${secProposals === 1 ? "change" : "changes"}`}
+                                >
+                                  <IconSymbolDiffstat size={11} />
+                                  <span>{secProposals}</span>
+                                </span>
+                              )}
+                              {secUnread > 0 && (
+                                <span
+                                  className="lb-sidebar-unread-pill"
+                                  data-section-unread={sec.id}
+                                  title={`${secUnread} unread agent ${secUnread === 1 ? "reply" : "replies"}`}
+                                >
+                                  <IconCommentFill size={10} />
+                                  <span>{secUnread}</span>
+                                </span>
+                              )}
+                            </span>
+                          )}
+                        </button>
+                      );
+                    })}
+                  {entry.deletedScreens.length > 0 && (
+                    <div className="lb-sidebar-deleted-group" data-deleted-panel={entry.page.id}>
                       <button
-                        key={sec.id}
                         type="button"
-                        className={`lb-sidebar-sub-row ${isSecActive ? "lb-sidebar-sub-row-active" : ""}`}
-                        data-sidebar-section={sec.id}
-                        data-sidebar-section-active={isSecActive ? "1" : undefined}
-                        aria-current={isSecActive ? "location" : undefined}
-                        onClick={() => onJumpToSection(sec.id)}
+                        className="lb-sidebar-deleted-toggle"
+                        data-deleted-toggle={entry.page.id}
+                        aria-expanded={Boolean(deletedOpenByPage[entry.page.id])}
+                        onClick={() => toggleDeletedForPage(entry.page.id)}
                       >
-                        <span className="lb-sidebar-sub-dot" aria-hidden="true" />
-                        <span className="lb-sidebar-sub-title">{sec.title}</span>
-                        {(secProposals > 0 || secUnread > 0) && (
-                          <span className="lb-sidebar-sub-meta">
-                            {secProposals > 0 && (
-                              <span
-                                className="lb-sidebar-diff-count"
-                                data-section-proposal-count={sec.id}
-                                title={`${secProposals} proposed ${secProposals === 1 ? "change" : "changes"}`}
-                              >
-                                <IconSymbolDiffstat size={11} />
-                                <span>{secProposals}</span>
-                              </span>
-                            )}
-                            {secUnread > 0 && (
-                              <span
-                                className="lb-sidebar-unread-pill"
-                                data-section-unread={sec.id}
-                                title={`${secUnread} unread agent ${secUnread === 1 ? "reply" : "replies"}`}
-                              >
-                                <IconCommentFill size={10} />
-                                <span>{secUnread}</span>
-                              </span>
-                            )}
-                          </span>
-                        )}
+                        <IconChevron
+                          size={10}
+                          className="lb-sidebar-deleted-chevron"
+                          style={{
+                            transform: deletedOpenByPage[entry.page.id]
+                              ? "rotate(0deg)"
+                              : "rotate(-90deg)",
+                          }}
+                        />
+                        <IconTrash size={11} />
+                        <span className="lb-sidebar-deleted-label">Deleted</span>
+                        <span className="lb-sidebar-count">{entry.deletedScreens.length}</span>
                       </button>
-                    );
-                  })}
+                      {deletedOpenByPage[entry.page.id] && (
+                        <div className="lb-sidebar-deleted-list" data-deleted-list={entry.page.id}>
+                          {entry.deletedScreens.map((sc) => (
+                            <div
+                              key={sc.id}
+                              className="lb-sidebar-deleted-row"
+                              data-deleted-screen={sc.id}
+                            >
+                              <span className="lb-sidebar-deleted-icon" aria-hidden="true">
+                                <IconDiffDeleted size={12} />
+                              </span>
+                              <span className="lb-sidebar-deleted-title" title={sc.title}>
+                                {sc.title}
+                              </span>
+                              {onRestoreScreen && (
+                                <button
+                                  type="button"
+                                  className="lb-sidebar-restore-btn"
+                                  data-restore-screen={sc.id}
+                                  aria-label={`Restore ${sc.title}`}
+                                  title={`Restore ${sc.title}`}
+                                  onClick={() => onRestoreScreen(sc.id)}
+                                >
+                                  <IconReload size={11} />
+                                </button>
+                              )}
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  )}
                 </div>
               )}
             </div>
@@ -638,51 +704,106 @@ export function PagesSidebar({
                 </span>
               </button>
 
-              {isActive && entry.sections.length > 1 && (
+              {isActive && (entry.sections.length > 1 || entry.deletedScreens.length > 0) && (
                 <div className="lb-sidebar-subsections">
-                  {entry.sections.map((sec) => {
-                    const isSecActive = sec.id === activeSectionId;
-                    const secUnread = entry.unreadBySection.get(sec.id) ?? 0;
-                    const secProposals = entry.proposalsBySection.get(sec.id) ?? 0;
-                    return (
+                  {entry.sections.length > 1 &&
+                    entry.sections.map((sec) => {
+                      const isSecActive = sec.id === activeSectionId;
+                      const secUnread = entry.unreadBySection.get(sec.id) ?? 0;
+                      const secProposals = entry.proposalsBySection.get(sec.id) ?? 0;
+                      return (
+                        <button
+                          key={sec.id}
+                          type="button"
+                          className={`lb-sidebar-sub-row ${isSecActive ? "lb-sidebar-sub-row-active" : ""}`}
+                          data-sidebar-section={sec.id}
+                          data-sidebar-section-active={isSecActive ? "1" : undefined}
+                          aria-current={isSecActive ? "location" : undefined}
+                          onClick={() => onJumpToSection(sec.id)}
+                        >
+                          <span className="lb-sidebar-sub-dot" aria-hidden="true" />
+                          <span className="lb-sidebar-sub-title">{sec.title}</span>
+                          {(secProposals > 0 || secUnread > 0) && (
+                            <span className="lb-sidebar-sub-meta">
+                              {secProposals > 0 && (
+                                <span
+                                  className="lb-sidebar-diff-count"
+                                  data-section-proposal-count={sec.id}
+                                  title={`${secProposals} proposed ${secProposals === 1 ? "change" : "changes"}`}
+                                >
+                                  <IconSymbolDiffstat size={11} />
+                                  <span>{secProposals}</span>
+                                </span>
+                              )}
+                              {secUnread > 0 && (
+                                <span
+                                  className="lb-sidebar-unread-pill"
+                                  data-section-unread={sec.id}
+                                  title={`${secUnread} unread agent ${secUnread === 1 ? "reply" : "replies"}`}
+                                >
+                                  <IconCommentFill size={10} />
+                                  <span>{secUnread}</span>
+                                </span>
+                              )}
+                            </span>
+                          )}
+                        </button>
+                      );
+                    })}
+                  {entry.deletedScreens.length > 0 && (
+                    <div className="lb-sidebar-deleted-group" data-deleted-panel={entry.page.id}>
                       <button
-                        key={sec.id}
                         type="button"
-                        className={`lb-sidebar-sub-row ${isSecActive ? "lb-sidebar-sub-row-active" : ""}`}
-                        data-sidebar-section={sec.id}
-                        data-sidebar-section-active={isSecActive ? "1" : undefined}
-                        aria-current={isSecActive ? "location" : undefined}
-                        onClick={() => onJumpToSection(sec.id)}
+                        className="lb-sidebar-deleted-toggle"
+                        data-deleted-toggle={entry.page.id}
+                        aria-expanded={Boolean(deletedOpenByPage[entry.page.id])}
+                        onClick={() => toggleDeletedForPage(entry.page.id)}
                       >
-                        <span className="lb-sidebar-sub-dot" aria-hidden="true" />
-                        <span className="lb-sidebar-sub-title">{sec.title}</span>
-                        {(secProposals > 0 || secUnread > 0) && (
-                          <span className="lb-sidebar-sub-meta">
-                            {secProposals > 0 && (
-                              <span
-                                className="lb-sidebar-diff-count"
-                                data-section-proposal-count={sec.id}
-                                title={`${secProposals} proposed ${secProposals === 1 ? "change" : "changes"}`}
-                              >
-                                <IconSymbolDiffstat size={11} />
-                                <span>{secProposals}</span>
-                              </span>
-                            )}
-                            {secUnread > 0 && (
-                              <span
-                                className="lb-sidebar-unread-pill"
-                                data-section-unread={sec.id}
-                                title={`${secUnread} unread agent ${secUnread === 1 ? "reply" : "replies"}`}
-                              >
-                                <IconCommentFill size={10} />
-                                <span>{secUnread}</span>
-                              </span>
-                            )}
-                          </span>
-                        )}
+                        <IconChevron
+                          size={10}
+                          className="lb-sidebar-deleted-chevron"
+                          style={{
+                            transform: deletedOpenByPage[entry.page.id]
+                              ? "rotate(0deg)"
+                              : "rotate(-90deg)",
+                          }}
+                        />
+                        <IconTrash size={11} />
+                        <span className="lb-sidebar-deleted-label">Deleted</span>
+                        <span className="lb-sidebar-count">{entry.deletedScreens.length}</span>
                       </button>
-                    );
-                  })}
+                      {deletedOpenByPage[entry.page.id] && (
+                        <div className="lb-sidebar-deleted-list" data-deleted-list={entry.page.id}>
+                          {entry.deletedScreens.map((sc) => (
+                            <div
+                              key={sc.id}
+                              className="lb-sidebar-deleted-row"
+                              data-deleted-screen={sc.id}
+                            >
+                              <span className="lb-sidebar-deleted-icon" aria-hidden="true">
+                                <IconDiffDeleted size={12} />
+                              </span>
+                              <span className="lb-sidebar-deleted-title" title={sc.title}>
+                                {sc.title}
+                              </span>
+                              {onRestoreScreen && (
+                                <button
+                                  type="button"
+                                  className="lb-sidebar-restore-btn"
+                                  data-restore-screen={sc.id}
+                                  aria-label={`Restore ${sc.title}`}
+                                  title={`Restore ${sc.title}`}
+                                  onClick={() => onRestoreScreen(sc.id)}
+                                >
+                                  <IconReload size={11} />
+                                </button>
+                              )}
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  )}
                 </div>
               )}
             </div>

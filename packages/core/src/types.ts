@@ -374,6 +374,8 @@ export interface BoardSnapshot {
   readonly pages: readonly Page[];
   readonly sections: readonly Section[];
   readonly screens: readonly Screen[];
+  /** Soft-deleted screens preserved in the append-only log (newest deleted first) so humans can inspect & restore them. */
+  readonly deletedScreens?: readonly Screen[];
   readonly annotations: readonly ScreenAnnotation[];
 }
 

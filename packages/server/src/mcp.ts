@@ -102,6 +102,8 @@ export interface LiveboardMcpBackend {
     },
   ): Promise<{ readonly seq: number; readonly screen: Screen }>;
   recaptureScreen(screenId: string): Promise<{ readonly seq: number; readonly screen: Screen }>;
+  deleteScreen(screenId: string): Promise<{ readonly seq: number; readonly screen: Screen }>;
+  restoreScreen(screenId: string): Promise<{ readonly seq: number; readonly screen: Screen }>;
   uploadScreen(
     boardId: string,
     input: {
@@ -531,8 +533,10 @@ export function createLiveboardMcpServer(backend: LiveboardMcpBackend): McpServe
             "rename_page",
             "reorder_pages",
             "delete_page",
+            "delete_screen",
+            "restore_screen",
           ])
-          .describe("Page, storyboard, or board action to perform."),
+          .describe("Page, storyboard, screen, or board action to perform."),
         boardId: z
           .string()
           .optional()
@@ -541,6 +545,10 @@ export function createLiveboardMcpServer(backend: LiveboardMcpBackend): McpServe
           .string()
           .optional()
           .describe("Page or Storyboard ID (for rename_page, delete_page, or add_system_beat)."),
+        screenId: z
+          .string()
+          .optional()
+          .describe("Screen ID (for delete_screen or restore_screen). Deleted screens remain recoverable in the page's collapsible Deleted panel."),
         pageTitle: z
           .string()
           .optional()
@@ -588,6 +596,7 @@ export function createLiveboardMcpServer(backend: LiveboardMcpBackend): McpServe
       action,
       boardId,
       pageId,
+      screenId,
       pageTitle,
       sectionTitle,
       title,
@@ -613,6 +622,25 @@ export function createLiveboardMcpServer(backend: LiveboardMcpBackend): McpServe
           if (!pageId) return toolError("Field 'pageId' is required.");
           const res = await backend.deletePage(pageId);
           return jsonResult({ seq: res.seq, deletedPageId: res.page.id });
+        }
+        if (action === "delete_screen") {
+          if (!screenId) return toolError("Field 'screenId' is required for delete_screen.");
+          const res = await backend.deleteScreen(screenId);
+          return jsonResult({
+            seq: res.seq,
+            deletedScreenId: res.screen.id,
+            title: res.screen.title,
+            recoverable: true,
+          });
+        }
+        if (action === "restore_screen") {
+          if (!screenId) return toolError("Field 'screenId' is required for restore_screen.");
+          const res = await backend.restoreScreen(screenId);
+          return jsonResult({
+            seq: res.seq,
+            restoredScreenId: res.screen.id,
+            title: res.screen.title,
+          });
         }
 
         const targetBoardId = await resolveBoardId(backend, boardId);
@@ -1441,6 +1469,10 @@ export function createHttpMcpBackend(baseUrl: string): LiveboardMcpBackend {
       reqJson("POST", `/api/liveboard/boards/${encodeURIComponent(boardId)}/screens/capture`, input),
     recaptureScreen: (screenId) =>
       reqJson("POST", `/api/liveboard/screens/${encodeURIComponent(screenId)}/recapture`),
+    deleteScreen: (screenId) =>
+      reqJson("DELETE", `/api/liveboard/screens/${encodeURIComponent(screenId)}`),
+    restoreScreen: (screenId) =>
+      reqJson("POST", `/api/liveboard/screens/${encodeURIComponent(screenId)}/restore`),
     uploadScreen: (boardId, input) =>
       reqJson("POST", `/api/liveboard/boards/${encodeURIComponent(boardId)}/screens/upload`, {
         ...input,
