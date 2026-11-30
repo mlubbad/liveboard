@@ -25,7 +25,8 @@ Liveboard is a local, Paper-style infinite canvas of your **real running app**, 
    - To propose a **brand-new screen or Storyboard beat**, pass \`proposalKind: "addition"\` (and \`proposalSummary\`) to \`liveboard_write_html\`, \`liveboard_capture_screen\`, \`liveboard_upload_screen\`, or \`add_system_beat\`. To mark a screen/beat for retirement, pass \`proposalKind: "removal"\`.
 8. **Refresh in place:** After editing app code, call \`liveboard_capture_screen({ recaptureScreenId })\` instead of creating duplicate screens — this pulses a live "Refreshing…" indicator on the user's canvas and preserves every comment bubble.
 9. **Verify visually when it matters:** Call \`liveboard_get_screen_image\` after important captures or HTML mockups to confirm nothing clipped, broke, or rendered an auth/error page by mistake.
-10. **Speak in human titles, never raw IDs:** Never print raw \`brd_*\`, \`pag_*\`, \`sec_*\`, \`scr_*\`, or \`ann_*\` IDs in replies to the user — always refer to boards, Pages, Storyboards, and screens by name.`,
+10. **Keep labels terse so the canvas speaks for itself:** Keep \`sectionTitle\` and screen \`title\` short (1–4 words, e.g. \`"Mobile"\`, \`"Checkout"\`, \`"Invite modal"\`). Never put status explanations, sentences, or parenthetical commentary into titles — put extra context in \`note\` or \`description\` instead.
+11. **Speak in human titles, never raw IDs:** Never print raw \`brd_*\`, \`pag_*\`, \`sec_*\`, \`scr_*\`, or \`ann_*\` IDs in replies to the user — always refer to boards, Pages, Storyboards, and screens by name.`,
 
   storyboard: `# Liveboard — Building Great Storyboards
 

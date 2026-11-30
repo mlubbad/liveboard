@@ -91,10 +91,12 @@ const ArtboardCard = memo(function ArtboardCard({
   const displayHash = activeVariant?.image?.hash ?? screen.image.hash;
   const assetUrl = displayHash ? host.assetUrl(displayHash) : "";
   const isHtml = Boolean(activeVariant?.html ?? screen.html);
-  const metaBadge =
+  const rawMetaBadge =
     activeVariant?.kind === "proposed"
       ? null
       : (activeVariant?.label ?? screen.beat?.branchLabel ?? screen.stateLabel ?? screen.persona);
+  const metaBadge =
+    rawMetaBadge && rawMetaBadge.trim().toLowerCase() !== "default" ? rawMetaBadge : null;
   const compact = rect.width < 520;
   const isSystemBeat = screen.beat?.kind === "system" && !screen.image.hash;
   const stepLabel =
@@ -177,7 +179,9 @@ const ArtboardCard = memo(function ArtboardCard({
               {stepLabel}
             </span>
           )}
-          <span className="lb-artboard-title">{screen.title}</span>
+          <span className="lb-artboard-title" title={screen.title}>
+            {screen.title}
+          </span>
           {proposalKind && (
             <span
               className={`lb-diff-tag lb-diff-tag-${proposalKind}`}
@@ -198,7 +202,6 @@ const ArtboardCard = memo(function ArtboardCard({
             </span>
           )}
           {metaBadge && <span className="lb-artboard-pill">{metaBadge}</span>}
-          {screen.route && <span className="lb-artboard-route">{screen.route}</span>}
         </div>
         <div className={`lb-artboard-actions ${firstProposed ? "lb-artboard-actions-visible" : ""}`}>
           {firstProposed && (
@@ -389,19 +392,10 @@ const ArtboardCard = memo(function ArtboardCard({
 
 const SectionHeading = memo(function SectionHeading({
   sectionLayout,
-  isStoryboard,
 }: {
   sectionLayout: SectionLayout;
-  isStoryboard: boolean;
 }) {
-  const { section, headerRect, screens } = sectionLayout;
-  const noun = isStoryboard
-    ? screens.length === 1
-      ? "beat"
-      : "beats"
-    : screens.length === 1
-      ? "screen"
-      : "screens";
+  const { section, headerRect } = sectionLayout;
   return (
     <div
       className="lb-section-header"
@@ -415,11 +409,9 @@ const SectionHeading = memo(function SectionHeading({
         } as React.CSSProperties
       }
     >
-      <h2 className="lb-section-title">{section.title}</h2>
-      <span className="lb-section-count">
-        {screens.length} {noun}
-      </span>
-      {section.description && <span className="lb-section-desc">{section.description}</span>}
+      <h2 className="lb-section-title" title={section.title}>
+        {section.title}
+      </h2>
     </div>
   );
 });
@@ -785,11 +777,7 @@ export const CanvasView = memo(function CanvasView({
     >
       <div ref={worldRef} className="lb-world" data-liveboard-world="">
         {layout.sections.map((sectionLayout) => (
-          <SectionHeading
-            key={sectionLayout.section.id}
-            sectionLayout={sectionLayout}
-            isStoryboard={layout.isStoryboard}
-          />
+          <SectionHeading key={sectionLayout.section.id} sectionLayout={sectionLayout} />
         ))}
         {layout.isStoryboard &&
           layout.sections.flatMap((sectionLayout) =>

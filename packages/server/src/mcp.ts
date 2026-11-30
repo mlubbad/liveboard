@@ -205,6 +205,7 @@ const MCP_INSTRUCTIONS = [
   "- Start with liveboard_get_board (omit boardId for the active/newest board — also check pendingStoryboards for workflows requested from the UI) and liveboard_get_user_focus to see what the human is looking at.",
   "- You cannot switch the user's active Page. Every mutation streams live to their open browser over SSE without disrupting their view.",
   "- Reuse the same sectionTitle when capturing related screens or consecutive storyboard beats so they stay grouped with connecting arrows.",
+  "- Keep canvas labels short (1–4 words) so the screens speak for themselves: use crisp nouns for sectionTitle and title (e.g. 'Mobile', 'Checkout', 'Settings'), never sentences, status notes, or parenthetical commentary — put context in note or description instead.",
   "- Use liveboard_write_html for HTML mockups and interactive prototypes (renders a 2x snapshot on Canvas and live sandboxed HTML in Focus mode).",
   "- Use liveboard_add_screen_state to attach clickable next-state action buttons (kind: 'state', e.g. 'Click Share', 'Card declined') OR before-vs-after proposed change diffs (kind: 'proposed') onto any PNG or HTML screen. Mark brand-new or retired screens/beats with proposalKind: 'addition' or 'removal'.",
   "- For Storyboards: capture real app UI (or HTML prototypes) for human steps (with terse 2–5 word transitionLabel values on arrows after beat 1) and use liveboard_manage_pages({ action: \"add_system_beat\" }) for automated backend steps.",

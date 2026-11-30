@@ -839,7 +839,7 @@ export function LiveboardSurface({
                     </span>
                   </div>
 
-                  {isActiveStoryboard && orderedScreens.length > 0 ? (
+                  {isActiveStoryboard && orderedScreens.length > 0 && (
                     <nav
                       className="lb-storyboard-stepper"
                       data-storyboard-stepper=""
@@ -880,21 +880,6 @@ export function LiveboardSurface({
                         <ChevronRight size={14} />
                       </button>
                     </nav>
-                  ) : (
-                    layout.sections.length > 1 && (
-                      <nav className="lb-section-nav" aria-label="Sections">
-                        {layout.sections.map((s) => (
-                          <button
-                            key={s.section.id}
-                            type="button"
-                            className="lb-nav-pill"
-                            onClick={() => canvasHandleRef.current?.jumpToSection(s.section.id)}
-                          >
-                            {s.section.title}
-                          </button>
-                        ))}
-                      </nav>
-                    )
                   )}
 
                   <div className="lb-hud-group">
