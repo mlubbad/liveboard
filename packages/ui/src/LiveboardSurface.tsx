@@ -202,7 +202,7 @@ export function LiveboardSurface({
     Readonly<Record<string, string | null>>
   >({});
   const [focusCompareMode, setFocusCompareMode] = useState<FocusCompareMode | null>(null);
-  const [internalShowShortcuts, setInternalShowShortcuts] = useState(true);
+  const [internalShowShortcuts, setInternalShowShortcuts] = useState(false);
   const [internalSeenAnnotations, setInternalSeenAnnotations] = useState<
     Readonly<Record<string, string>>
   >({});
@@ -1252,7 +1252,6 @@ export function LiveboardSurface({
                         <span className="lb-cpill-l">Connect agents</span>
                         {connectedAgents.length > 0 && (
                           <span className="lb-sidebar-connect-pill" data-connected-agents-count="">
-                            <span className="lb-sidebar-connect-dot" aria-hidden="true" />
                             {connectedAgents.length}
                           </span>
                         )}

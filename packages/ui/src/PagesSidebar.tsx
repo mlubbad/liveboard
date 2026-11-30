@@ -688,7 +688,6 @@ export function PagesSidebar({
                           aria-current={isSecActive ? "location" : undefined}
                           onClick={() => onJumpToSection(sec.id)}
                         >
-                          <span className="lb-sidebar-sub-dot" aria-hidden="true" />
                           <span className="lb-sidebar-sub-title">{sec.title}</span>
                           {(secProposals > 0 || secUnread > 0) && (
                             <span className="lb-sidebar-sub-meta">
@@ -968,7 +967,6 @@ export function PagesSidebar({
                           aria-current={isSecActive ? "location" : undefined}
                           onClick={() => onJumpToSection(sec.id)}
                         >
-                          <span className="lb-sidebar-sub-dot" aria-hidden="true" />
                           <span className="lb-sidebar-sub-title">{sec.title}</span>
                           {(secProposals > 0 || secUnread > 0) && (
                             <span className="lb-sidebar-sub-meta">
@@ -1080,7 +1078,6 @@ export function PagesSidebar({
             <span className="lb-cpill-l">Connect agents</span>
             {connectedAgents.length > 0 && (
               <span className="lb-sidebar-connect-pill" data-connected-agents-count="">
-                <span className="lb-sidebar-connect-dot" aria-hidden="true" />
                 {connectedAgents.length}
               </span>
             )}

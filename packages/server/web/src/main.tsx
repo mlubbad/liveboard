@@ -36,11 +36,11 @@ function initialTheme(): ThemeMode {
 function initialShowShortcuts(): boolean {
   try {
     const stored = window.localStorage.getItem(SHORTCUTS_STORAGE_KEY);
-    if (stored === "0" || stored === "false") return false;
+    if (stored === "1" || stored === "true") return true;
   } catch {
     // ignore storage refusal
   }
-  return true;
+  return false;
 }
 
 function initialBoardId(): string | null {

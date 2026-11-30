@@ -7,6 +7,7 @@ import {
   IconArrowUpRight,
   IconCheckCircle,
   IconComment,
+  IconCommentFill,
   IconCursor,
   IconPencil,
   IconSquircle,
@@ -115,15 +116,14 @@ export const ToolPill = memo(function ToolPill({
             {onToggleComments ? (
               <button
                 type="button"
-                className={`lb-bubble-counter lb-bubble-counter-btn ${commentsOpen ? "lb-bubble-counter-active" : ""}`}
+                className={`lb-bubble-counter lb-bubble-counter-btn ${commentsOpen ? "lb-bubble-counter-active" : ""} ${unreadCount > 0 ? "lb-bubble-counter-unread" : ""}`}
                 data-open-annotations-count=""
                 title="Toggle comments panel"
                 aria-pressed={commentsOpen}
                 onClick={onToggleComments}
               >
-                <IconComment size={12} />
+                {unreadCount > 0 ? <IconCommentFill size={12} /> : <IconComment size={12} />}
                 <span>{openCount}</span>
-                {unreadCount > 0 && <span className="lb-tool-unread-dot" aria-hidden="true" />}
               </button>
             ) : (
               <span className="lb-bubble-counter" data-open-annotations-count="">

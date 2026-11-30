@@ -1315,29 +1315,29 @@ try {
   await page.screenshot({ path: join(shotsDir, "14-settings-keycaps-dark.png") });
 
   const kbdFirst = page.locator(".lb-tool-kbd").first();
-  assert.equal(await kbdFirst.isVisible(), true, "Keyboard shortcut keycaps should be visible by default");
+  assert.equal(await kbdFirst.isVisible(), false, "Keyboard shortcut keycaps should be off by default");
 
-  // Toggle Keyboard shortcuts OFF -> keycaps hide immediately
+  // Toggle Keyboard shortcuts ON -> keycaps appear immediately and persist across reload!
   await page.locator("[data-setting-shortcuts]").click();
   await page.waitForTimeout(180);
-  assert.equal(await kbdFirst.isVisible(), false, "Toggling Keyboard shortcuts off must hide keycaps");
+  assert.equal(await kbdFirst.isVisible(), true, "Toggling Keyboard shortcuts on must show keycaps");
   await page.keyboard.press("Escape");
   await page.locator("[data-settings-popover]").waitFor({ state: "hidden" });
-  await page.screenshot({ path: join(shotsDir, "15-shortcuts-hidden-dark.png") });
+  await page.screenshot({ path: join(shotsDir, "15-shortcuts-shown-dark.png") });
 
   // Reload page -> preference persists via localStorage in standalone host!
   await page.reload();
   await page.locator("[data-liveboard-canvas]").waitFor({ state: "visible" });
   assert.equal(
     await page.locator(".lb-tool-kbd").first().isVisible(),
-    false,
-    "Hidden keyboard shortcuts preference must persist across reload",
+    true,
+    "Enabled keyboard shortcuts preference must persist across reload",
   );
 
-  // Toggle back ON cleanly
+  // Toggle back OFF cleanly
   await page.locator("[data-settings-btn]").click();
   await page.locator("[data-setting-shortcuts]").click();
-  assert.equal(await page.locator(".lb-tool-kbd").first().isVisible(), true, "Toggling shortcuts back on restores keycaps");
+  assert.equal(await page.locator(".lb-tool-kbd").first().isVisible(), false, "Toggling shortcuts back off hides keycaps");
   await page.keyboard.press("Escape");
 
   assert.deepEqual(pageErrors, [], `Unexpected page errors: ${pageErrors.join("; ")}`);

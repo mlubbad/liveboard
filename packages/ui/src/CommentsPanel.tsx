@@ -185,7 +185,6 @@ export const CommentsPanel = memo(function CommentsPanel({
               >
                 <div className="lb-comment-row-top">
                   <span className="lb-comment-row-left">
-                    {item.unread && <span className="lb-comment-unread-dot" aria-hidden="true" />}
                     <span className="lb-comment-num">#{ann.number}</span>
                     <span className="lb-comment-loc" title={`${item.pageTitle} · ${item.screenTitle}`}>
                       {isOtherPage ? `${item.pageTitle} · ${item.screenTitle}` : item.screenTitle}

@@ -186,11 +186,13 @@ export function ConnectAgentsModal({
                     <span className="lb-connect-agent-name">{agent.label}</span>
                     {agent.connected && (
                       <span
-                        className="lb-connect-connected-dot"
+                        className="lb-connect-connected-mark"
                         data-agent-connected={agent.id}
                         title="Connected"
                         aria-label="Connected"
-                      />
+                      >
+                        <IconCheck size={12} />
+                      </span>
                     )}
                   </button>
                 );

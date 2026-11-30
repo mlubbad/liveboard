@@ -363,7 +363,6 @@ export function BoardsHub({
               <span className="lb-cpill-l">Connect agents</span>
               {connectedAgents.length > 0 && (
                 <span className="lb-sidebar-connect-pill" data-connected-agents-count="">
-                  <span className="lb-sidebar-connect-dot" aria-hidden="true" />
                   {connectedAgents.length}
                 </span>
               )}
