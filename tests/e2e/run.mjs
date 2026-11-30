@@ -490,10 +490,33 @@ try {
   await page.locator("[data-bubble-replies]").waitFor({ state: "visible" });
   const replyContent = await page.locator("[data-bubble-replies]").textContent();
   assert.ok(replyContent?.includes("Matches our 8px grid"), "Reply should render in bubble card");
-  // Close bubble popover + reset tool via Esc rungs
+
+  // Clicking outside the open comment box while Comment tool is still active must ONLY close it (never open a new box!)
+  await page.mouse.click(
+    planFrameBox.x + planFrameBox.width * 0.15,
+    planFrameBox.y + planFrameBox.height * 0.78,
+  );
+  await page.locator("[data-bubble-card]").waitFor({ state: "hidden" });
+  assert.equal(
+    await page.locator("[data-bubble-composer]").count(),
+    0,
+    "Clicking outside an open comment box must not spawn a new comment composer",
+  );
+  // A subsequent click (now that nothing is open) opens a composer, and clicking outside closes that draft too
+  await page.mouse.click(
+    planFrameBox.x + planFrameBox.width * 0.15,
+    planFrameBox.y + planFrameBox.height * 0.78,
+  );
+  await page.locator("[data-bubble-composer]").waitFor({ state: "visible" });
+  await page.mouse.click(
+    planFrameBox.x + planFrameBox.width * 0.82,
+    planFrameBox.y + planFrameBox.height * 0.78,
+  );
+  await page.locator("[data-bubble-composer]").waitFor({ state: "hidden" });
+
+  // Reset tool via Esc
   await page.keyboard.press("Escape");
-  await page.keyboard.press("Escape");
-  console.log("PASS 8/10: Message bubble comment + reply created right in Canvas mode");
+  console.log("PASS 8/10: Message bubble comment, reply, and click-outside dismiss (no accidental re-open) verified");
 
   // 9. Slice 2: Draw an arrow & freehand circle in Focus mode and verify they persist back on Canvas
   await page.locator(`[data-artboard-frame="${scrPlan.id}"]`).dblclick();

@@ -239,6 +239,34 @@ export const AnnotationOverlay = memo(function AnnotationOverlay({
     return () => window.removeEventListener("keydown", onKeyDown, true);
   }, [state.kind]);
 
+  // Clicking outside an open comment box or composer dismisses it first — never spawns a new comment immediately.
+  useEffect(() => {
+    if (state.kind !== "viewing" && state.kind !== "composing") return;
+    const onOutsidePointerDown = (event: PointerEvent) => {
+      if (event.button !== 0) return;
+      const target = event.target as HTMLElement | null;
+      if (!target) return;
+      // Clicks inside the open comment card or draft composer stay interactive.
+      if (target.closest("[data-bubble-card], [data-bubble-composer]")) return;
+      // Clicking a pin on this same screen switches/toggles directly via that pin's click handler.
+      const marker = target.closest("[data-bubble-marker]");
+      if (marker && overlayRef.current?.contains(marker)) return;
+
+      setState({ kind: "idle" });
+      setDraftText("");
+      setReplyText("");
+
+      // If the user clicked onto any screen while a comment/markup tool is active,
+      // swallow this pointerdown so the click only closes the open comment instead of creating a new one.
+      if (activeTool !== "select" && !marker && target.closest("[data-anno-overlay]")) {
+        event.stopPropagation();
+        event.preventDefault();
+      }
+    };
+    window.addEventListener("pointerdown", onOutsidePointerDown, true);
+    return () => window.removeEventListener("pointerdown", onOutsidePointerDown, true);
+  }, [state.kind, activeTool]);
+
   const handlePointerDown = useCallback(
     (event: React.PointerEvent<HTMLDivElement>) => {
       if (event.button !== 0 || activeTool === "select") return;
