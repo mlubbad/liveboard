@@ -31,10 +31,32 @@ export class CameraController {
   private targets: CameraDomTargets = { world: null, zoomReadout: null };
   private rafId: number | null = null;
   private glideRafId: number | null = null;
+  private idleTimer: ReturnType<typeof setTimeout> | null = null;
+  private onIdle: ((camera: Camera) => void) | null = null;
   private dirty = false;
 
   constructor(initial: Camera = { x: 0, y: 0, zoom: 1 }) {
     this.camera = initial;
+  }
+
+  setOnIdle(cb: ((camera: Camera) => void) | null): void {
+    this.onIdle = cb;
+  }
+
+  private scheduleIdle(): void {
+    if (!this.onIdle) return;
+    if (this.idleTimer !== null) clearTimeout(this.idleTimer);
+    this.idleTimer = setTimeout(() => {
+      this.idleTimer = null;
+      this.onIdle?.(this.camera);
+    }, 160);
+  }
+
+  private clearIdle(): void {
+    if (this.idleTimer !== null) {
+      clearTimeout(this.idleTimer);
+      this.idleTimer = null;
+    }
   }
 
   getCamera(): Camera {
@@ -60,18 +82,21 @@ export class CameraController {
       zoom: this.camera.zoom,
     };
     this.scheduleApply();
+    this.scheduleIdle();
   }
 
   zoomAt(factor: number, anchor: Point): void {
     this.cancelGlide();
     this.camera = zoomAroundPoint(this.camera, this.camera.zoom * factor, anchor);
     this.scheduleApply();
+    this.scheduleIdle();
   }
 
   setZoomAt(nextZoom: number, anchor: Point): void {
     this.cancelGlide();
     this.camera = zoomAroundPoint(this.camera, nextZoom, anchor);
     this.scheduleApply();
+    this.scheduleIdle();
   }
 
   /** Smooth interruptible zoom glide for toolbar +/- buttons (never used on 1:1 trackpad pinch). */
@@ -87,6 +112,7 @@ export class CameraController {
 
   glideTo(target: Camera, reducedMotion = false): void {
     this.cancelGlide();
+    this.clearIdle();
     const clamped: Camera = {
       x: target.x,
       y: target.y,
@@ -127,6 +153,7 @@ export class CameraController {
 
   dispose(): void {
     this.cancelGlide();
+    this.clearIdle();
     if (this.rafId !== null) {
       cancelAnimationFrame(this.rafId);
       this.rafId = null;

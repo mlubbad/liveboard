@@ -429,6 +429,35 @@ export interface CanvasHandle {
 
 const EMPTY_ANNOTATIONS: readonly ScreenAnnotation[] = [];
 
+function findCenteredSectionId(
+  cam: Camera,
+  vp: { width: number; height: number },
+  sections: readonly SectionLayout[],
+): string | null {
+  if (sections.length <= 1) return null;
+  const cx = (vp.width / 2 - cam.x) / cam.zoom;
+  const cy = (vp.height / 2 - cam.y) / cam.zoom;
+  const pad = 96;
+  let bestId: string | null = null;
+  let bestDist = Infinity;
+  for (const s of sections) {
+    const b = s.bounds;
+    if (
+      cx >= b.x - pad &&
+      cx <= b.x + b.width + pad &&
+      cy >= b.y - pad &&
+      cy <= b.y + b.height + pad
+    ) {
+      const dist = Math.hypot(cx - (b.x + b.width / 2), cy - (b.y + b.height / 2));
+      if (dist < bestDist) {
+        bestDist = dist;
+        bestId = s.section.id;
+      }
+    }
+  }
+  return bestId;
+}
+
 export const CanvasView = memo(function CanvasView({
   layout,
   activePageId,
@@ -448,6 +477,7 @@ export const CanvasView = memo(function CanvasView({
   onFocusScreen,
   onCompareProposed,
   onSelectScreenState,
+  onActiveSectionChange,
 }: {
   layout: BoardLayout;
   activePageId?: string | null;
@@ -467,6 +497,7 @@ export const CanvasView = memo(function CanvasView({
   onFocusScreen: (screenId: string, returnCamera: Camera) => void;
   onCompareProposed: (screenId: string, stateId: string, returnCamera: Camera) => void;
   onSelectScreenState: (screenId: string, stateId: string | null, targetScreenId?: string | null) => void;
+  onActiveSectionChange?: (sectionId: string | null) => void;
 }) {
   const renderCountRef = useRef(0);
   renderCountRef.current += 1;
@@ -586,12 +617,23 @@ export const CanvasView = memo(function CanvasView({
     }
   }, [computeFit, zoomReadoutRef, layout, ghostArtboards.length]);
 
+  // Keep sidebar active subsection synced after manual pan/zoom settles (0 re-renders during gestures).
+  useEffect(() => {
+    const ctrl = controllerRef.current;
+    if (!ctrl || !onActiveSectionChange) return;
+    ctrl.setOnIdle((cam) => {
+      onActiveSectionChange(findCenteredSectionId(cam, viewportSize(), layout.sections));
+    });
+    return () => ctrl.setOnIdle(null);
+  }, [layout.sections, onActiveSectionChange, viewportSize]);
+
   // Expose imperative controls to the top toolbar (zero React state on pan/zoom).
   useEffect(() => {
     const ctrl = controllerRef.current!;
     handleRef.current = {
       fitAll() {
         ctrl.glideTo(computeFit(), reducedMotion());
+        onActiveSectionChange?.(null);
       },
       zoomIn() {
         const vp = viewportSize();
@@ -610,12 +652,14 @@ export const CanvasView = memo(function CanvasView({
         if (!found) return;
         const target = fitCamera(found.bounds, viewportSize(), 80);
         ctrl.glideTo(target, reducedMotion());
+        onActiveSectionChange?.(sectionId);
       },
       jumpToScreen(screenId: string) {
         const found = layout.byScreenId.get(screenId);
         if (!found) return;
         const target = fitCamera(found.rect, viewportSize(), 96);
         ctrl.glideTo(target, reducedMotion());
+        onActiveSectionChange?.(found.screen.sectionId);
       },
       getCamera() {
         return ctrl.getCamera();
@@ -628,7 +672,7 @@ export const CanvasView = memo(function CanvasView({
     return () => {
       handleRef.current = null;
     };
-  }, [computeFit, handleRef, layout.sections, viewportSize]);
+  }, [computeFit, handleRef, layout.byScreenId, layout.sections, onActiveSectionChange, viewportSize]);
 
   // Non-passive wheel listener for smooth native trackpad pan & pinch-zoom (zero React renders).
   useEffect(() => {

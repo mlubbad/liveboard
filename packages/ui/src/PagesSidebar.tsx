@@ -56,6 +56,7 @@ export function PagesSidebar({
   boards,
   entries,
   activePageId,
+  activeSectionId = null,
   canCreatePage,
   onSelectBoard,
   onSelectPage,
@@ -75,6 +76,7 @@ export function PagesSidebar({
   boards: readonly BoardSummary[];
   entries: readonly PageNavEntry[];
   activePageId: string;
+  activeSectionId?: string | null;
   canCreatePage: boolean;
   onSelectBoard: (boardId: string) => void;
   onSelectPage: (pageId: string) => void;
@@ -392,18 +394,23 @@ export function PagesSidebar({
 
               {isActive && entry.sections.length > 1 && (
                 <div className="lb-sidebar-subsections">
-                  {entry.sections.map((sec) => (
-                    <button
-                      key={sec.id}
-                      type="button"
-                      className="lb-sidebar-sub-row"
-                      data-sidebar-section={sec.id}
-                      onClick={() => onJumpToSection(sec.id)}
-                    >
-                      <span className="lb-sidebar-sub-dot" aria-hidden="true" />
-                      <span className="lb-sidebar-sub-title">{sec.title}</span>
-                    </button>
-                  ))}
+                  {entry.sections.map((sec) => {
+                    const isSecActive = sec.id === activeSectionId;
+                    return (
+                      <button
+                        key={sec.id}
+                        type="button"
+                        className={`lb-sidebar-sub-row ${isSecActive ? "lb-sidebar-sub-row-active" : ""}`}
+                        data-sidebar-section={sec.id}
+                        data-sidebar-section-active={isSecActive ? "1" : undefined}
+                        aria-current={isSecActive ? "location" : undefined}
+                        onClick={() => onJumpToSection(sec.id)}
+                      >
+                        <span className="lb-sidebar-sub-dot" aria-hidden="true" />
+                        <span className="lb-sidebar-sub-title">{sec.title}</span>
+                      </button>
+                    );
+                  })}
                 </div>
               )}
             </div>
@@ -569,18 +576,23 @@ export function PagesSidebar({
 
               {isActive && entry.sections.length > 1 && (
                 <div className="lb-sidebar-subsections">
-                  {entry.sections.map((sec) => (
-                    <button
-                      key={sec.id}
-                      type="button"
-                      className="lb-sidebar-sub-row"
-                      data-sidebar-section={sec.id}
-                      onClick={() => onJumpToSection(sec.id)}
-                    >
-                      <span className="lb-sidebar-sub-dot" aria-hidden="true" />
-                      <span className="lb-sidebar-sub-title">{sec.title}</span>
-                    </button>
-                  ))}
+                  {entry.sections.map((sec) => {
+                    const isSecActive = sec.id === activeSectionId;
+                    return (
+                      <button
+                        key={sec.id}
+                        type="button"
+                        className={`lb-sidebar-sub-row ${isSecActive ? "lb-sidebar-sub-row-active" : ""}`}
+                        data-sidebar-section={sec.id}
+                        data-sidebar-section-active={isSecActive ? "1" : undefined}
+                        aria-current={isSecActive ? "location" : undefined}
+                        onClick={() => onJumpToSection(sec.id)}
+                      >
+                        <span className="lb-sidebar-sub-dot" aria-hidden="true" />
+                        <span className="lb-sidebar-sub-title">{sec.title}</span>
+                      </button>
+                    );
+                  })}
                 </div>
               )}
             </div>

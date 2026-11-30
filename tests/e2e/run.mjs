@@ -684,6 +684,31 @@ try {
   assert.equal(camPage1Restored.y, camPage1.y, "Page 1 camera Y should restore on return");
   assert.equal(camPage1Restored.zoom, camPage1.zoom, "Page 1 camera zoom should restore on return");
 
+  // Click nested sidebar subsections -> active subsection stays highlighted while centered and tracks navigation
+  await page.locator(`[data-sidebar-section="${secDialogs.id}"]`).click();
+  await page.waitForTimeout(340);
+  await page
+    .locator(`[data-sidebar-section="${secDialogs.id}"][data-sidebar-section-active="1"]`)
+    .waitFor({ state: "visible" });
+  await page.screenshot({ path: join(shotsDir, "18-subsection-highlight.png") });
+  await page.locator(`[data-sidebar-section="${secMain.id}"]`).click();
+  await page.waitForTimeout(340);
+  await page
+    .locator(`[data-sidebar-section="${secMain.id}"][data-sidebar-section-active="1"]`)
+    .waitFor({ state: "visible" });
+  assert.equal(
+    await page.locator(`[data-sidebar-section="${secDialogs.id}"][data-sidebar-section-active="1"]`).count(),
+    0,
+    "Previous subsection highlight should clear when navigating to another subsection",
+  );
+  await page.locator("[data-fit-btn]").click();
+  await page.waitForTimeout(340);
+  assert.equal(
+    await page.locator('[data-sidebar-section-active="1"]').count(),
+    0,
+    "Fit board should clear single-section highlight",
+  );
+
   // Create a 3rd page directly from the sidebar + button
   await page.locator("[data-add-page-btn]").click();
   await page.locator("[data-add-page-input]").fill("3 Mobile flows");

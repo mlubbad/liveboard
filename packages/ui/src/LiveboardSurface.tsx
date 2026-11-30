@@ -156,6 +156,7 @@ export function LiveboardSurface({
   const [loadState, setLoadState] = useState<LoadState>({ kind: "loading" });
   const [activeBoardId, setActiveBoardId] = useState<string | null>(boardId ?? null);
   const [activePageId, setActivePageId] = useState<string | null>(null);
+  const [activeSectionId, setActiveSectionId] = useState<string | null>(null);
   const [sidebarPref, setSidebarPref] = useState<SidebarPreference>("auto");
   const [viewMode, setViewMode] = useState<ViewMode>({ kind: "canvas" });
   const [activeTool, setActiveTool] = useState<ActiveTool>("select");
@@ -493,6 +494,7 @@ export function LiveboardSurface({
     (nextId: string) => {
       setActiveBoardId(nextId);
       setActivePageId(null);
+      setActiveSectionId(null);
       setViewMode({ kind: "canvas" });
       setSelectedScreenId(null);
       setRestoredCamera(null);
@@ -512,6 +514,7 @@ export function LiveboardSurface({
       const saved = cameraByPageRef.current.get(`${snapshot.board.id}:${nextPageId}`) ?? null;
       setRestoredCamera(saved);
       setActivePageId(nextPageId);
+      setActiveSectionId(null);
       setActiveBeatIndex(0);
       setSelectedScreenId(null);
     },
@@ -759,12 +762,14 @@ export function LiveboardSurface({
                   boards={boards}
                   entries={pageNavEntries}
                   activePageId={resolvedPageId}
+                  activeSectionId={activeSectionId}
                   canCreatePage={Boolean(host.createPage)}
                   onSelectBoard={handleSelectBoard}
                   onSelectPage={handleSelectPage}
-                  onJumpToSection={(sectionId) =>
-                    canvasHandleRef.current?.jumpToSection(sectionId)
-                  }
+                  onJumpToSection={(sectionId) => {
+                    setActiveSectionId(sectionId);
+                    canvasHandleRef.current?.jumpToSection(sectionId);
+                  }}
                   onCreatePage={host.createPage ? handleCreatePage : undefined}
                   onCreateStoryboard={host.createPage ? handleCreateStoryboard : undefined}
                   onOpenConnectAgents={
@@ -1010,6 +1015,7 @@ export function LiveboardSurface({
                   onFocusScreen={handleFocusScreen}
                   onCompareProposed={handleCompareProposed}
                   onSelectScreenState={handleSelectScreenState}
+                  onActiveSectionChange={setActiveSectionId}
                 />
 
                 {orderedScreens.length === 0 && !hasGhostOnCurrentPage && (
