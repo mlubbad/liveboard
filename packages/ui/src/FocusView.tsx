@@ -30,6 +30,7 @@ import {
   type ScreenStateVariant,
 } from "@liveboard/core";
 import { AnnotationOverlay } from "./AnnotationOverlay";
+import { DigitalDotMatrixOverlay } from "./AgentWorkingOverlay";
 import { CameraController } from "./CameraController";
 
 /** Explicit Focus diff compare mode — never inferred from booleans. */
@@ -682,6 +683,7 @@ export const FocusView = memo(function FocusView({
                     className="lb-artboard-img"
                   />
                 )}
+                {activity && <DigitalDotMatrixOverlay label={activity.label} />}
               </div>
               <AnnotationOverlay
                 screen={screen}

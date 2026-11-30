@@ -677,6 +677,7 @@
 }
 
 .lb-artboard-frame {
+  position: relative;
   width: 100%;
   height: 100%;
   border-radius: 4px;
@@ -1018,6 +1019,7 @@
 }
 
 .lb-focus-frame {
+  position: relative;
   width: 100%;
   height: 100%;
   border-radius: 6px;
@@ -2996,5 +2998,234 @@
   .lb-connect-install-btn:active:not(:disabled),
   .lb-cpill:active:not(:disabled) {
     transform: none;
+  }
+}
+
+/* Paper-inspired Digital Dot-Matrix Working Overlay, 3x3 LED Glyph & Ambient Agent Presence HUD */
+
+.lb-matrix-glyph {
+  display: inline-grid;
+  grid-template-columns: repeat(3, 3px);
+  grid-template-rows: repeat(3, 3px);
+  gap: 1.5px;
+  flex: none;
+}
+
+.lb-matrix-cell {
+  width: 3px;
+  height: 3px;
+  border-radius: 1px;
+  background: currentColor;
+  opacity: 0.25;
+  animation: lb-matrix-twinkle 1.35s ease-in-out infinite;
+}
+
+/* Staggered diagonal wave across the 3x3 lattice */
+.lb-matrix-cell-0 { animation-delay: 0ms; }
+.lb-matrix-cell-1,
+.lb-matrix-cell-3 { animation-delay: 140ms; }
+.lb-matrix-cell-2,
+.lb-matrix-cell-4,
+.lb-matrix-cell-6 { animation-delay: 280ms; }
+.lb-matrix-cell-5,
+.lb-matrix-cell-7 { animation-delay: 420ms; }
+.lb-matrix-cell-8 { animation-delay: 560ms; }
+
+@keyframes lb-matrix-twinkle {
+  0%, 100% {
+    opacity: 0.22;
+    transform: scale(0.85);
+  }
+  42% {
+    opacity: 1;
+    transform: scale(1.1);
+  }
+}
+
+.lb-dot-matrix {
+  position: absolute;
+  inset: 0;
+  z-index: 14;
+  overflow: hidden;
+  pointer-events: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(246, 248, 253, 0.78);
+  opacity: 1;
+  transition: opacity 200ms var(--lb-ease-out);
+
+  @starting-style {
+    opacity: 0;
+  }
+}
+
+.lb-dark .lb-dot-matrix {
+  background: rgba(13, 15, 22, 0.74);
+}
+
+.lb-dot-matrix-base {
+  position: absolute;
+  inset: 0;
+  color: rgba(37, 99, 235, 0.34);
+  background-image: radial-gradient(circle, currentColor 1.8px, transparent 2px);
+  background-size: 18px 18px;
+}
+
+.lb-dark .lb-dot-matrix-base {
+  color: rgba(129, 156, 255, 0.28);
+}
+
+/* Sweeping diagonal luminous dot wave (pure GPU translate3d + mask) */
+.lb-dot-matrix-wave {
+  position: absolute;
+  inset: -40%;
+  color: rgba(37, 99, 235, 0.94);
+  background-image: radial-gradient(circle, currentColor 2.2px, transparent 2.4px);
+  background-size: 18px 18px;
+  -webkit-mask-image: linear-gradient(
+    118deg,
+    transparent 24%,
+    rgba(0, 0, 0, 0.94) 48%,
+    rgba(0, 0, 0, 0.94) 54%,
+    transparent 78%
+  );
+  mask-image: linear-gradient(
+    118deg,
+    transparent 24%,
+    rgba(0, 0, 0, 0.94) 48%,
+    rgba(0, 0, 0, 0.94) 54%,
+    transparent 78%
+  );
+  animation: lb-dot-sweep 2.1s cubic-bezier(0.42, 0, 0.58, 1) infinite;
+  will-change: transform;
+}
+
+.lb-dark .lb-dot-matrix-wave {
+  color: rgba(138, 168, 255, 0.96);
+}
+
+@keyframes lb-dot-sweep {
+  0% {
+    transform: translate3d(-28%, -18%, 0);
+  }
+  100% {
+    transform: translate3d(28%, 18%, 0);
+  }
+}
+
+.lb-dot-matrix-badge {
+  position: relative;
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  padding: 8px 14px;
+  border-radius: 999px;
+  background: var(--lb-surface);
+  border: 1px solid var(--lb-border-strong);
+  box-shadow: var(--lb-hud-shadow);
+  color: var(--lb-fg);
+  font-size: 13px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.lb-dot-matrix-badge .lb-matrix-glyph {
+  color: var(--lb-accent);
+}
+
+.lb-dot-matrix-canvas .lb-dot-matrix-badge {
+  transform: scale(var(--lb-label-scale, 1));
+}
+
+.lb-ghost-frame {
+  background: var(--lb-surface-solid);
+  outline: 1.5px dashed var(--lb-accent) !important;
+  outline-offset: 2px;
+}
+
+/* Calm Ambient Agent Presence HUD above the bottom ToolPill */
+.lb-agent-hud {
+  position: absolute;
+  left: 50%;
+  bottom: 66px;
+  transform: translateX(-50%) translateY(0);
+  z-index: 26;
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  height: 32px;
+  padding: 0 12px;
+  border-radius: 999px;
+  background: var(--lb-surface);
+  border: 1px solid var(--lb-border-strong);
+  box-shadow: var(--lb-hud-shadow);
+  backdrop-filter: blur(12px);
+  color: var(--lb-fg);
+  font-size: 12.5px;
+  font-weight: 500;
+  white-space: nowrap;
+  opacity: 1;
+  transition: opacity 180ms var(--lb-ease-out), transform 200ms var(--lb-ease-out);
+
+  @starting-style {
+    opacity: 0;
+    transform: translateX(-50%) translateY(6px);
+  }
+}
+
+.lb-agent-hud .lb-matrix-glyph {
+  color: var(--lb-accent);
+}
+
+.lb-agent-hud-deleting .lb-matrix-glyph {
+  color: var(--lb-diff-del-fg);
+}
+
+.lb-agent-hud-more {
+  font-family: var(--lb-font-mono);
+  font-size: 11px;
+  color: var(--lb-fg-quiet);
+  font-variant-numeric: tabular-nums;
+}
+
+.lb-agent-hud-jump {
+  border: 0;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: var(--lb-surface-hover);
+  color: var(--lb-fg-muted);
+  font: 500 11.5px/1.2 var(--lb-font-sans);
+  cursor: pointer;
+  transition: background 120ms ease, color 120ms ease;
+}
+
+.lb-agent-hud-jump:hover {
+  background: var(--lb-accent-soft);
+  color: var(--lb-accent);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .lb-matrix-cell,
+  .lb-dot-matrix-wave {
+    animation: none;
+  }
+
+  .lb-matrix-cell {
+    opacity: 0.7;
+  }
+
+  .lb-dot-matrix-wave {
+    opacity: 0.45;
+  }
+
+  .lb-agent-hud {
+    transition: opacity 140ms ease;
+
+    @starting-style {
+      opacity: 0;
+      transform: translateX(-50%);
+    }
   }
 }

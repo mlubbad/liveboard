@@ -133,6 +133,11 @@ async function main(): Promise<void> {
     const port = Number.parseInt(strFlag(flags, "port") ?? process.env.LIVEBOARD_PORT ?? "47910", 10);
     const host = strFlag(flags, "host") ?? "127.0.0.1";
     const running = await startLiveboardServer({ dataDir, host, port });
+    // Always open straight onto a live canvas (just like Paper) when starting with a fresh data dir.
+    if (running.store.listBoards().length === 0) {
+      const board = running.store.createBoard({ name: "Liveboard" });
+      running.store.createPage({ boardId: board.id, kind: "page", title: "Page 1" });
+    }
     console.log(`Liveboard running at ${running.url} (MCP: ${running.mcpUrl} | data: ${dataDir})`);
     const shutdown = async () => {
       await running.close();

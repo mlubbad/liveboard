@@ -1,7 +1,7 @@
 // Host-neutral CanvasView: renders sections and artboards at exact world coordinates
 // (80 px Paper gaps), driven by CameraController with ZERO React re-renders during pan/zoom.
 
-import { memo, useCallback, useEffect, useRef } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef } from "react";
 import { ArrowUpRight, Check, ExternalLink, GitCompareArrows, Maximize2, RefreshCw } from "lucide-react";
 import {
   fitCamera,
@@ -18,6 +18,7 @@ import {
   type SectionLayout,
 } from "@liveboard/core";
 import { AnnotationOverlay } from "./AnnotationOverlay";
+import { AgentMatrixGlyph, DigitalDotMatrixOverlay } from "./AgentWorkingOverlay";
 import { CameraController } from "./CameraController";
 
 /** Explicit pointer gesture state — never inferred from booleans. */
@@ -192,8 +193,8 @@ const ArtboardCard = memo(function ArtboardCard({
           )}
           {activity && (
             <span className="lb-working-pill" data-screen-working={screen.id}>
-              <span className="lb-working-dot" aria-hidden="true" />
-              <span>{activity.label}</span>
+              <AgentMatrixGlyph />
+              <span>Agent working</span>
             </span>
           )}
           {metaBadge && <span className="lb-artboard-pill">{metaBadge}</span>}
@@ -292,6 +293,7 @@ const ArtboardCard = memo(function ArtboardCard({
           draggable={false}
           className="lb-artboard-img"
         />
+        {activity && <DigitalDotMatrixOverlay label={activity.label} scaledForCanvas />}
       </div>
 
       {states.length > 0 && (
@@ -437,8 +439,10 @@ const EMPTY_ANNOTATIONS: readonly ScreenAnnotation[] = [];
 
 export const CanvasView = memo(function CanvasView({
   layout,
+  activePageId,
   annotationsByScreen,
   activityByScreen,
+  activeActivities = [],
   activeStateByScreen,
   activeTool,
   drawColor,
@@ -454,8 +458,10 @@ export const CanvasView = memo(function CanvasView({
   onSelectScreenState,
 }: {
   layout: BoardLayout;
+  activePageId?: string | null;
   annotationsByScreen: ReadonlyMap<string, readonly ScreenAnnotation[]>;
   activityByScreen: ReadonlyMap<string, ScreenActivity>;
+  activeActivities?: readonly ScreenActivity[];
   activeStateByScreen: Readonly<Record<string, string | null>>;
   activeTool: ActiveTool;
   drawColor: string;
@@ -497,9 +503,60 @@ export const CanvasView = memo(function CanvasView({
     };
   }, []);
 
+  const ghostArtboards = useMemo(() => {
+    const gap = layout.isStoryboard ? 260 : 80;
+    return activeActivities
+      .filter(
+        (act) =>
+          act.kind === "creating" &&
+          Boolean(act.screenId) &&
+          !layout.byScreenId.has(act.screenId) &&
+          (!act.pageId || act.pageId === activePageId),
+      )
+      .map((act, ghostIdx) => {
+        const width = act.width && act.width > 120 ? act.width : 1280;
+        const height = act.height && act.height > 120 ? act.height : 800;
+        const matchingSec = act.sectionId
+          ? layout.sections.find((s) => s.section.id === act.sectionId)
+          : layout.sections[layout.sections.length - 1];
+        let x = 80 + ghostIdx * (width + gap);
+        let y = 140;
+        if (matchingSec && matchingSec.screens.length > 0) {
+          const last = matchingSec.screens[matchingSec.screens.length - 1]!;
+          x = last.rect.x + last.rect.width + gap + ghostIdx * (width + gap);
+          y = last.rect.y;
+        } else if (layout.sections.length > 0) {
+          x = layout.bounds.x + ghostIdx * (width + gap);
+          y = layout.bounds.y + layout.bounds.height + 160;
+        }
+        return { act, x, y, width, height };
+      });
+  }, [activeActivities, activePageId, layout]);
+
+  const fitBounds = useMemo(() => {
+    if (ghostArtboards.length === 0) return layout.bounds;
+    const hasReal = layout.byScreenId.size > 0;
+    let minX = hasReal ? layout.bounds.x : Infinity;
+    let minY = hasReal ? layout.bounds.y : Infinity;
+    let maxX = hasReal ? layout.bounds.x + layout.bounds.width : -Infinity;
+    let maxY = hasReal ? layout.bounds.y + layout.bounds.height : -Infinity;
+    for (const g of ghostArtboards) {
+      if (g.x < minX) minX = g.x;
+      if (g.y - 44 < minY) minY = g.y - 44;
+      if (g.x + g.width > maxX) maxX = g.x + g.width;
+      if (g.y + g.height > maxY) maxY = g.y + g.height;
+    }
+    return {
+      x: minX,
+      y: minY,
+      width: Math.max(0, maxX - minX),
+      height: Math.max(0, maxY - minY),
+    };
+  }, [ghostArtboards, layout.bounds, layout.byScreenId.size]);
+
   const computeFit = useCallback(
-    () => fitCamera(layout.bounds, viewportSize(), 72),
-    [layout.bounds, viewportSize],
+    () => fitCamera(fitBounds, viewportSize(), 72),
+    [fitBounds, viewportSize],
   );
 
   // Bind DOM targets once and fit on initial mount (or restore returned camera).
@@ -521,7 +578,7 @@ export const CanvasView = memo(function CanvasView({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Re-bind zoomReadoutRef if parent mounts it after effect, and auto-fit once when an empty page/storyboard gets its first beats.
+  // Re-bind zoomReadoutRef if parent mounts it after effect, and auto-fit once when an empty page/storyboard gets its first beats or ghost artboard.
   useEffect(() => {
     const ctrl = controllerRef.current;
     if (!ctrl) return;
@@ -529,13 +586,13 @@ export const CanvasView = memo(function CanvasView({
       world: worldRef.current,
       zoomReadout: zoomReadoutRef.current,
     });
-    const hasScreensNow = layout.byScreenId.size > 0;
-    if (!hadScreensRef.current && hasScreensNow) {
+    const hasContentNow = layout.byScreenId.size > 0 || ghostArtboards.length > 0;
+    if (!hadScreensRef.current && hasContentNow) {
       hadScreensRef.current = true;
       ctrl.setImmediate(computeFit());
       ctrl.applyNow();
     }
-  }, [computeFit, zoomReadoutRef, layout]);
+  }, [computeFit, zoomReadoutRef, layout, ghostArtboards.length]);
 
   // Expose imperative controls to the top toolbar (zero React state on pan/zoom).
   useEffect(() => {
@@ -807,6 +864,27 @@ export const CanvasView = memo(function CanvasView({
             />
           )),
         )}
+        {ghostArtboards.map(({ act, x, y, width, height }) => (
+          <div
+            key={act.id ?? act.screenId}
+            className="lb-artboard lb-artboard-working lb-ghost-artboard"
+            data-ghost-artboard={act.screenId}
+            style={{ left: x, top: y, width, height }}
+          >
+            <div className="lb-artboard-head">
+              <div className="lb-artboard-titles">
+                <span className="lb-artboard-title">{act.title || "New screen"}</span>
+                <span className="lb-working-pill">
+                  <AgentMatrixGlyph />
+                  <span>Agent working</span>
+                </span>
+              </div>
+            </div>
+            <div className="lb-artboard-frame lb-ghost-frame">
+              <DigitalDotMatrixOverlay label={act.label} scaledForCanvas />
+            </div>
+          </div>
+        ))}
       </div>
     </div>
   );

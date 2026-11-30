@@ -138,6 +138,7 @@ export async function startLiveboardServer(
   const sseClients = new Set<ServerResponse>();
   let viewerFocus: ViewerFocus | null = null;
   const activeScreens = new Map<string, ScreenActivity>();
+  const activityTimers = new Set<ReturnType<typeof setTimeout>>();
   let serverUrl = `http://${host}:${requestedPort}`;
 
   const broadcastRaw = (eventName: string, data: unknown) => {
@@ -151,30 +152,53 @@ export async function startLiveboardServer(
     }
   };
 
+  const broadcastActivity = () => {
+    broadcastRaw("activity", { activeScreens: [...activeScreens.values()] });
+  };
+
   const setViewerFocus = (next: Omit<ViewerFocus, "updatedAt">): ViewerFocus => {
     viewerFocus = { ...next, updatedAt: new Date().toISOString() };
     broadcastRaw("focus", { viewerFocus });
     return viewerFocus;
   };
 
-  const withScreenActivity = async <T>(
-    screenId: string,
-    boardId: string,
-    label: string,
-    fn: () => Promise<T>,
-  ): Promise<T> => {
-    activeScreens.set(screenId, {
-      screenId,
-      boardId,
-      label,
+  const pulseActivity = (
+    item: Omit<ScreenActivity, "startedAt" | "id"> & { readonly id?: string },
+    durationMs = 1500,
+  ) => {
+    const key = item.id ?? `pulse_${Date.now().toString(36)}_${randomBytes(3).toString("hex")}`;
+    activeScreens.set(key, {
+      ...item,
+      id: key,
       startedAt: new Date().toISOString(),
     });
-    broadcastRaw("activity", { activeScreens: [...activeScreens.values()] });
+    broadcastActivity();
+    const timer = setTimeout(() => {
+      activityTimers.delete(timer);
+      if (activeScreens.delete(key)) {
+        broadcastActivity();
+      }
+    }, durationMs);
+    timer.unref();
+    activityTimers.add(timer);
+  };
+
+  const withActivity = async <T>(
+    item: Omit<ScreenActivity, "startedAt" | "id"> & { readonly id?: string },
+    fn: () => Promise<T>,
+  ): Promise<T> => {
+    const key = item.id ?? item.screenId;
+    activeScreens.set(key, {
+      ...item,
+      id: key,
+      startedAt: new Date().toISOString(),
+    });
+    broadcastActivity();
     try {
       return await fn();
     } finally {
-      activeScreens.delete(screenId);
-      broadcastRaw("activity", { activeScreens: [...activeScreens.values()] });
+      activeScreens.delete(key);
+      broadcastActivity();
     }
   };
 
@@ -199,58 +223,76 @@ export async function startLiveboardServer(
       readonly capture: CaptureSpec;
     },
   ): Promise<Screen> => {
-    const sectionId =
-      body.sectionId?.trim()
-        ? body.sectionId.trim()
-        : body.sectionTitle?.trim()
-          ? store.findOrCreateSectionByTitle(boardId, body.sectionTitle, {
-              pageId: body.pageId,
-              pageTitle: body.pageTitle,
-            }).id
-          : store.ensureDefaultSection(boardId, "Screens", {
-              pageId: body.pageId,
-              pageTitle: body.pageTitle,
-            }).id;
+    const section = body.sectionId?.trim()
+      ? store.getBoardSnapshot(boardId)?.sections.find((s) => s.id === body.sectionId?.trim()) ??
+        store.ensureDefaultSection(boardId, "Screens", {
+          pageId: body.pageId,
+          pageTitle: body.pageTitle,
+        })
+      : body.sectionTitle?.trim()
+        ? store.findOrCreateSectionByTitle(boardId, body.sectionTitle, {
+            pageId: body.pageId,
+            pageTitle: body.pageTitle,
+          })
+        : store.ensureDefaultSection(boardId, "Screens", {
+            pageId: body.pageId,
+            pageTitle: body.pageTitle,
+          });
+    const sectionId = section.id;
+    const isExisting = Boolean(body.id && store.getScreen(body.id));
+    const pendingId = body.id?.trim() || `pending_${Date.now().toString(36)}_${randomBytes(3).toString("hex")}`;
+    const displayTitle = body.title?.trim() || body.route || "New screen";
+    const vpWidth = body.capture.viewport?.width ?? 1440;
+    const vpHeight = body.capture.viewport?.height ?? 900;
 
-    const execute = async () => {
-      const captured = await capture.capture(body.capture);
-      const hash = store.putAsset(captured.buffer, "png");
-      const parsedTargetUrl = new URL(captured.finalUrl);
-
-      return store.upsertScreen({
-        id: body.id,
+    return withActivity(
+      {
+        id: pendingId,
+        screenId: pendingId,
         boardId,
+        pageId: section.pageId,
         sectionId,
-        title:
-          body.title?.trim()
-            ? body.title
-            : captured.pageTitle || parsedTargetUrl.pathname,
-        url: captured.finalUrl,
-        route: body.route ?? `${parsedTargetUrl.pathname}${parsedTargetUrl.search}`,
-        stateLabel: body.stateLabel ?? null,
-        persona: body.persona ?? null,
-        theme: body.theme ?? body.capture.colorScheme ?? null,
-        commit: body.commit ?? null,
-        note: body.note ?? null,
-        beat: body.beat ?? null,
-        proposal: body.proposal ?? null,
-        position: body.position ?? null,
-        image: {
-          hash,
-          naturalWidth: captured.naturalWidth,
-          naturalHeight: captured.naturalHeight,
-          width: captured.width,
-          height: captured.height,
-          contentType: "image/png",
-        },
-        captureSpec: body.capture,
-      });
-    };
+        title: displayTitle,
+        kind: isExisting ? "updating" : "creating",
+        label: isExisting ? `Updating ${displayTitle}…` : `Capturing ${displayTitle}…`,
+        width: vpWidth,
+        height: vpHeight,
+      },
+      async () => {
+        const captured = await capture.capture(body.capture);
+        const hash = store.putAsset(captured.buffer, "png");
+        const parsedTargetUrl = new URL(captured.finalUrl);
 
-    if (body.id) {
-      return withScreenActivity(body.id, boardId, "Capturing…", execute);
-    }
-    return execute();
+        return store.upsertScreen({
+          id: body.id,
+          boardId,
+          sectionId,
+          title:
+            body.title?.trim()
+              ? body.title
+              : captured.pageTitle || parsedTargetUrl.pathname,
+          url: captured.finalUrl,
+          route: body.route ?? `${parsedTargetUrl.pathname}${parsedTargetUrl.search}`,
+          stateLabel: body.stateLabel ?? null,
+          persona: body.persona ?? null,
+          theme: body.theme ?? body.capture.colorScheme ?? null,
+          commit: body.commit ?? null,
+          note: body.note ?? null,
+          beat: body.beat ?? null,
+          proposal: body.proposal ?? null,
+          position: body.position ?? null,
+          image: {
+            hash,
+            naturalWidth: captured.naturalWidth,
+            naturalHeight: captured.naturalHeight,
+            width: captured.width,
+            height: captured.height,
+            contentType: "image/png",
+          },
+          captureSpec: body.capture,
+        });
+      },
+    );
   };
 
   const runRecaptureScreen = async (screenId: string): Promise<Screen> => {
@@ -259,33 +301,48 @@ export async function startLiveboardServer(
     if (!existing.captureSpec) {
       throw new Error(`Screen "${screenId}" has no saved captureSpec to refresh.`);
     }
-    return withScreenActivity(existing.id, existing.boardId, "Refreshing…", async () => {
-      const captured = await capture.capture(existing.captureSpec!);
-      const hash = store.putAsset(captured.buffer, "png");
-      return store.upsertScreen({
+    const sec = store.getBoardSnapshot(existing.boardId)?.sections.find((s) => s.id === existing.sectionId);
+    return withActivity(
+      {
         id: existing.id,
+        screenId: existing.id,
         boardId: existing.boardId,
+        pageId: sec?.pageId ?? null,
         sectionId: existing.sectionId,
         title: existing.title,
-        url: captured.finalUrl,
-        route: existing.route,
-        stateLabel: existing.stateLabel,
-        persona: existing.persona,
-        theme: existing.theme,
-        commit: existing.commit,
-        note: existing.note,
-        position: existing.position,
-        image: {
-          hash,
-          naturalWidth: captured.naturalWidth,
-          naturalHeight: captured.naturalHeight,
-          width: captured.width,
-          height: captured.height,
-          contentType: "image/png",
-        },
-        captureSpec: existing.captureSpec,
-      });
-    });
+        kind: "updating",
+        label: `Refreshing ${existing.title}…`,
+        width: existing.image.width,
+        height: existing.image.height,
+      },
+      async () => {
+        const captured = await capture.capture(existing.captureSpec!);
+        const hash = store.putAsset(captured.buffer, "png");
+        return store.upsertScreen({
+          id: existing.id,
+          boardId: existing.boardId,
+          sectionId: existing.sectionId,
+          title: existing.title,
+          url: captured.finalUrl,
+          route: existing.route,
+          stateLabel: existing.stateLabel,
+          persona: existing.persona,
+          theme: existing.theme,
+          commit: existing.commit,
+          note: existing.note,
+          position: existing.position,
+          image: {
+            hash,
+            naturalWidth: captured.naturalWidth,
+            naturalHeight: captured.naturalHeight,
+            width: captured.width,
+            height: captured.height,
+            contentType: "image/png",
+          },
+          captureSpec: existing.captureSpec,
+        });
+      },
+    );
   };
 
   const renderScreenPng = async (
@@ -337,6 +394,16 @@ export async function startLiveboardServer(
     },
     async createPage(boardId, input) {
       const page = store.createPage({ boardId, ...input });
+      pulseActivity({
+        screenId: "",
+        boardId,
+        pageId: page.id,
+        kind: "creating",
+        label:
+          page.kind === "storyboard"
+            ? `Created storyboard · ${page.title}`
+            : `Created page · ${page.title}`,
+      });
       return { seq: store.currentSeq(), page };
     },
     async renamePage(pageId, title) {
@@ -345,6 +412,13 @@ export async function startLiveboardServer(
     },
     async deletePage(pageId) {
       const page = store.deletePage(pageId);
+      pulseActivity({
+        screenId: "",
+        boardId: page.boardId,
+        pageId: page.id,
+        kind: "deleting",
+        label: `Removed ${page.title}`,
+      });
       return { seq: store.currentSeq(), page };
     },
     async arrangePages(boardId, order) {
@@ -440,65 +514,85 @@ export async function startLiveboardServer(
       return { seq: store.currentSeq(), screen };
     },
     async writeHtmlScreen(boardId, input) {
-      const sectionId =
-        input.sectionId?.trim()
-          ? input.sectionId.trim()
-          : input.sectionTitle?.trim()
-            ? store.findOrCreateSectionByTitle(boardId, input.sectionTitle, {
-                pageId: input.pageId,
-                pageTitle: input.pageTitle,
-              }).id
-            : store.ensureDefaultSection(boardId, "Mockups", {
-                pageId: input.pageId,
-                pageTitle: input.pageTitle,
-              }).id;
+      const section = input.sectionId?.trim()
+        ? store.getBoardSnapshot(boardId)?.sections.find((s) => s.id === input.sectionId?.trim()) ??
+          store.ensureDefaultSection(boardId, "Mockups", {
+            pageId: input.pageId,
+            pageTitle: input.pageTitle,
+          })
+        : input.sectionTitle?.trim()
+          ? store.findOrCreateSectionByTitle(boardId, input.sectionTitle, {
+              pageId: input.pageId,
+              pageTitle: input.pageTitle,
+            })
+          : store.ensureDefaultSection(boardId, "Mockups", {
+              pageId: input.pageId,
+              pageTitle: input.pageTitle,
+            });
+      const sectionId = section.id;
       const width = Math.max(200, Math.min(3840, Math.round(input.width ?? 1280)));
       const height = Math.max(160, Math.min(3840, Math.round(input.height ?? 800)));
       const htmlHash = store.putHtmlAsset(input.html);
-      const execute = async () => {
-        const rendered = await capture.captureHtml({
-          html: input.html,
+      const isExisting = Boolean(input.id && store.getScreen(input.id));
+      const pendingId =
+        input.id?.trim() || `pending_${Date.now().toString(36)}_${randomBytes(3).toString("hex")}`;
+      const displayTitle = input.title.trim() || "HTML Mockup";
+      const screen = await withActivity(
+        {
+          id: pendingId,
+          screenId: pendingId,
+          boardId,
+          pageId: section.pageId,
+          sectionId,
+          title: displayTitle,
+          kind: isExisting ? "updating" : "creating",
+          label: isExisting ? `Updating ${displayTitle}…` : `Rendering ${displayTitle}…`,
           width,
           height,
-          colorScheme: input.theme ?? "light",
-        });
-        const pngHash = store.putAsset(rendered.buffer, "png");
-        return store.upsertScreen({
-          id: input.id,
-          boardId,
-          sectionId,
-          title: input.title.trim() || rendered.pageTitle || "HTML Mockup",
-          stateLabel: input.stateLabel ?? null,
-          persona: input.persona ?? null,
-          theme: input.theme ?? null,
-          note: input.note ?? null,
-          beat: input.beat ?? null,
-          proposal: input.proposal ?? null,
-          image: {
-            hash: pngHash,
-            naturalWidth: rendered.naturalWidth,
-            naturalHeight: rendered.naturalHeight,
-            width: rendered.width,
-            height: rendered.height,
-            contentType: "image/png",
-          },
-          html: {
-            hash: htmlHash,
-            width: rendered.width,
-            height: rendered.height,
-            interactive: input.interactive !== false,
-          },
-          captureSpec: null,
-        });
-      };
-      const screen = input.id
-        ? await withScreenActivity(input.id, boardId, "Rendering HTML…", execute)
-        : await execute();
+        },
+        async () => {
+          const rendered = await capture.captureHtml({
+            html: input.html,
+            width,
+            height,
+            colorScheme: input.theme ?? "light",
+          });
+          const pngHash = store.putAsset(rendered.buffer, "png");
+          return store.upsertScreen({
+            id: input.id,
+            boardId,
+            sectionId,
+            title: input.title.trim() || rendered.pageTitle || "HTML Mockup",
+            stateLabel: input.stateLabel ?? null,
+            persona: input.persona ?? null,
+            theme: input.theme ?? null,
+            note: input.note ?? null,
+            beat: input.beat ?? null,
+            proposal: input.proposal ?? null,
+            image: {
+              hash: pngHash,
+              naturalWidth: rendered.naturalWidth,
+              naturalHeight: rendered.naturalHeight,
+              width: rendered.width,
+              height: rendered.height,
+              contentType: "image/png",
+            },
+            html: {
+              hash: htmlHash,
+              width: rendered.width,
+              height: rendered.height,
+              interactive: input.interactive !== false,
+            },
+            captureSpec: null,
+          });
+        },
+      );
       return { seq: store.currentSeq(), screen };
     },
     async addScreenState(screenId, input) {
       const base = store.getScreen(screenId);
       if (!base) throw new Error(`Screen "${screenId}" not found.`);
+      const sec = store.getBoardSnapshot(base.boardId)?.sections.find((s) => s.id === base.sectionId);
       let image = null;
       let htmlMeta = null;
       let captureSpec = null;
@@ -507,13 +601,29 @@ export async function startLiveboardServer(
         const width = Math.max(200, Math.min(3840, Math.round(input.width ?? base.image.width)));
         const height = Math.max(160, Math.min(3840, Math.round(input.height ?? base.image.height)));
         const htmlHash = store.putHtmlAsset(input.html);
-        const rendered = await withScreenActivity(base.id, base.boardId, `Rendering "${input.label}"…`, () =>
-          capture.captureHtml({
-            html: input.html!,
+        const rendered = await withActivity(
+          {
+            id: base.id,
+            screenId: base.id,
+            boardId: base.boardId,
+            pageId: sec?.pageId ?? null,
+            sectionId: base.sectionId,
+            title: base.title,
+            kind: "updating",
+            label:
+              input.kind === "proposed"
+                ? `Building proposed change · ${input.label}…`
+                : `Rendering state · ${input.label}…`,
             width,
             height,
-            colorScheme: input.theme ?? base.theme ?? "light",
-          }),
+          },
+          () =>
+            capture.captureHtml({
+              html: input.html!,
+              width,
+              height,
+              colorScheme: input.theme ?? base.theme ?? "light",
+            }),
         );
         const pngHash = store.putAsset(rendered.buffer, "png");
         image = {
@@ -531,8 +641,23 @@ export async function startLiveboardServer(
           interactive: input.interactive !== false,
         };
       } else if (input.capture) {
-        const rendered = await withScreenActivity(base.id, base.boardId, `Capturing "${input.label}"…`, () =>
-          capture.capture(input.capture!),
+        const rendered = await withActivity(
+          {
+            id: base.id,
+            screenId: base.id,
+            boardId: base.boardId,
+            pageId: sec?.pageId ?? null,
+            sectionId: base.sectionId,
+            title: base.title,
+            kind: "updating",
+            label:
+              input.kind === "proposed"
+                ? `Capturing proposed change · ${input.label}…`
+                : `Capturing state · ${input.label}…`,
+            width: base.image.width,
+            height: base.image.height,
+          },
+          () => capture.capture(input.capture!),
         );
         const pngHash = store.putAsset(rendered.buffer, "png");
         image = {
@@ -576,10 +701,27 @@ export async function startLiveboardServer(
     },
     async replyAnnotation(annotationId, input) {
       const annotation = store.replyAnnotation(annotationId, input);
+      pulseActivity({
+        screenId: annotation.screenId,
+        boardId: annotation.boardId,
+        kind: "thinking",
+        label: `Replied to comment #${annotation.number}`,
+      });
       return { seq: store.currentSeq(), annotation };
     },
     async updateAnnotation(annotationId, patch) {
       const annotation = store.updateAnnotation(annotationId, patch);
+      if (patch.status) {
+        pulseActivity({
+          screenId: annotation.screenId,
+          boardId: annotation.boardId,
+          kind: "thinking",
+          label:
+            patch.status === "resolved"
+              ? `Resolved comment #${annotation.number}`
+              : `Reopened comment #${annotation.number}`,
+        });
+      }
       return { seq: store.currentSeq(), annotation };
     },
     getScreenPng: renderScreenPng,
@@ -1153,6 +1295,12 @@ export async function startLiveboardServer(
     if (screenMatch && method === "DELETE") {
       const screenId = decodeURIComponent(screenMatch[1]!);
       const screen = store.deleteScreen(screenId);
+      pulseActivity({
+        screenId: "",
+        boardId: screen.boardId,
+        kind: "deleting",
+        label: `Removed ${screen.title}`,
+      });
       sendJson(res, 200, { seq: store.currentSeq(), screen });
       return;
     }
@@ -1374,6 +1522,8 @@ export async function startLiveboardServer(
     port: actualPort,
     async close() {
       clearInterval(heartbeat);
+      for (const t of activityTimers) clearTimeout(t);
+      activityTimers.clear();
       unsubscribeStore();
       await mcpHttp.close();
       for (const client of sseClients) {

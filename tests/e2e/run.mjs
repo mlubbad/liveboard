@@ -114,6 +114,20 @@ function startFixtureApp() {
       return;
     }
 
+    if (url.pathname === "/slow") {
+      const delayMs = Number(url.searchParams.get("ms") ?? 1200);
+      setTimeout(() => {
+        res.end(
+          layout(
+            "Live Checkout",
+            `<header><h1>Live Checkout</h1><span>Step 2 of 2</span></header>
+             <div class="card"><h2>Order summary</h2><p>8 Pro seats · $152.00 / mo</p></div>`,
+          ),
+        );
+      }, delayMs);
+      return;
+    }
+
     res.end(layout("Not Found", `<h1>404 Not Found</h1>`));
   });
 
@@ -1224,10 +1238,77 @@ try {
   await page.keyboard.press("Escape");
 
   assert.deepEqual(pageErrors, [], `Unexpected page errors: ${pageErrors.join("; ")}`);
-  console.log("PASS 17/17: Settings popover, precision keycaps, and persisted Show keyboard shortcuts toggle verified");
+  console.log("PASS 17/18: Settings popover, precision keycaps, and persisted Show keyboard shortcuts toggle verified");
+
+  // 18. Paper-inspired Agent Working Animations: cross-page HUD jump chip, Ghost Working Artboard (creating),
+  //     Digital Dot-Matrix overlay (updating existing screen), and Ambient Agent Presence HUD (including deleting)
+  // Right after Check 17's reload we are on Page 1 (pageMain) in Dark mode.
+  // 18a. Agent starts creating a new screen on pageProto ("4 Interactive prototypes") via /slow (2600ms) ->
+  //      Ambient Agent Presence HUD pops up on Page 1 with clickable "on 4 Interactive prototypes" jump chip!
+  const creatingPromise = api(
+    liveboard.url,
+    "POST",
+    `/api/liveboard/boards/${board.id}/screens/capture`,
+    {
+      pageId: pageProto.id,
+      sectionTitle: "Release flow",
+      title: "Live checkout",
+      stateLabel: "Streaming",
+      capture: { url: `${fixture.url}/slow?ms=2600`, viewport: { width: 1040, height: 680 } },
+    },
+  );
+  await page
+    .locator('[data-agent-presence-hud][data-agent-activity-kind="creating"]')
+    .waitFor({ state: "visible", timeout: 4000 });
+  const jumpChip = page.locator("[data-agent-presence-hud] .lb-agent-hud-jump");
+  await jumpChip.waitFor({ state: "visible", timeout: 4000 });
+  assert.ok((await jumpChip.textContent())?.includes("4 Interactive prototypes"), "HUD jump chip must name target page");
+
+  // Click the jump chip to follow the agent to pageProto -> Ghost Working Artboard + Digital Dot-Matrix glow live in slot #3!
+  await jumpChip.click();
+  await page.locator("[data-ghost-artboard]").waitFor({ state: "visible", timeout: 4000 });
+  await page.locator("[data-ghost-artboard] [data-agent-dot-matrix]").waitFor({ state: "visible", timeout: 4000 });
+  await page.locator('[aria-label="Fit board"]').click();
+  await page.waitForTimeout(340);
+  await page.screenshot({ path: join(shotsDir, "16-agent-working-ghost-dark.png") });
+
+  const { screen: scrSlow } = await creatingPromise;
+  await page.locator(`[data-artboard="${scrSlow.id}"]`).waitFor({ state: "visible", timeout: 6000 });
+  await page.locator("[data-ghost-artboard]").waitFor({ state: "hidden", timeout: 4000 });
+  await page.locator("[data-agent-presence-hud]").waitFor({ state: "hidden", timeout: 4000 });
+
+  // 18b. Switch to Light mode and recapture existing screen in place -> Digital Dot-Matrix drapes right over the live screen!
+  await page.locator("[data-theme-toggle]").click();
+  await page.locator('[aria-label="Fit board"]').click();
+  await page.waitForTimeout(340);
+
+  const updatingPromise = api(liveboard.url, "POST", `/api/liveboard/screens/${scrSlow.id}/recapture`);
+  await page
+    .locator(`[data-artboard-frame="${scrSlow.id}"] [data-agent-dot-matrix]`)
+    .waitFor({ state: "visible", timeout: 4000 });
+  await page
+    .locator('[data-agent-presence-hud][data-agent-activity-kind="updating"]')
+    .waitFor({ state: "visible", timeout: 4000 });
+  await page.waitForTimeout(260);
+  await page.screenshot({ path: join(shotsDir, "17-agent-working-overlay-light.png") });
+
+  await updatingPromise;
+  await page
+    .locator(`[data-artboard-frame="${scrSlow.id}"] [data-agent-dot-matrix]`)
+    .waitFor({ state: "hidden", timeout: 6000 });
+
+  // 18c. Delete the screen -> Ambient Agent Presence HUD pulses "deleting" and screen disappears cleanly!
+  await api(liveboard.url, "DELETE", `/api/liveboard/screens/${scrSlow.id}`);
+  await page
+    .locator('[data-agent-presence-hud][data-agent-activity-kind="deleting"]')
+    .waitFor({ state: "visible", timeout: 4000 });
+  await page.locator(`[data-artboard="${scrSlow.id}"]`).waitFor({ state: "hidden", timeout: 4000 });
+
+  assert.deepEqual(pageErrors, [], `Unexpected page errors: ${pageErrors.join("; ")}`);
+  console.log("PASS 18/18: Cross-page HUD jump, Ghost Working Artboard, Digital Dot-Matrix overlay, and delete pulse verified");
 
   await context.close();
-  console.log(`\nALL 17/17 E2E CHECKS PASSED. Screenshots written to ${shotsDir}`);
+  console.log(`\nALL 18/18 E2E CHECKS PASSED. Screenshots written to ${shotsDir}`);
 } finally {
   await browser.close();
   await liveboard.close();

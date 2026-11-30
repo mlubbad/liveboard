@@ -155,11 +155,20 @@ export interface ViewerFocus {
   readonly updatedAt: string;
 }
 
-/** Ephemeral server-owned working status for a screen being captured or refreshed. */
+export type AgentActivityKind = "creating" | "updating" | "deleting" | "thinking";
+
+/** Ephemeral server-owned live working status for an agent operating on a board/screen. */
 export interface ScreenActivity {
+  readonly id?: string;
   readonly screenId: string;
   readonly boardId: string;
+  readonly pageId?: string | null;
+  readonly sectionId?: string | null;
+  readonly title?: string | null;
+  readonly kind?: AgentActivityKind;
   readonly label: string;
+  readonly width?: number | null;
+  readonly height?: number | null;
   readonly startedAt: string;
 }
 

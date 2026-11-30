@@ -39,6 +39,7 @@ import {
 } from "@liveboard/core";
 import { allOrderedScreens, CanvasView, type CanvasHandle } from "./CanvasView";
 import { AgentIcon } from "./AgentIcons";
+import { AgentMatrixGlyph } from "./AgentWorkingOverlay";
 import { ConnectAgentsModal } from "./ConnectAgentsModal";
 import { FocusView, type FocusCompareMode } from "./FocusView";
 import { PagesSidebar, type PageNavEntry } from "./PagesSidebar";
@@ -372,11 +373,32 @@ export function LiveboardSurface({
     return host.subscribeActivity((list) => setActiveActivities(list));
   }, [host]);
 
+  const boardActivities = useMemo(() => {
+    if (!snapshot) return activeActivities;
+    return activeActivities.filter((a) => !a.boardId || a.boardId === snapshot.board.id);
+  }, [activeActivities, snapshot]);
+
   const activityByScreen = useMemo(() => {
     const map = new Map<string, ScreenActivity>();
-    for (const item of activeActivities) map.set(item.screenId, item);
+    for (const item of boardActivities) {
+      if (item.screenId) map.set(item.screenId, item);
+    }
     return map;
-  }, [activeActivities]);
+  }, [boardActivities]);
+
+  const currentPageKey = resolvedPageId === DEFAULT_PAGE_ID ? null : resolvedPageId;
+  const hasGhostOnCurrentPage = useMemo(
+    () =>
+      boardActivities.some(
+        (a) => a.kind === "creating" && Boolean(a.screenId) && (!a.pageId || a.pageId === currentPageKey),
+      ),
+    [boardActivities, currentPageKey],
+  );
+  const primaryActivity = boardActivities[boardActivities.length - 1] ?? null;
+  const primaryActivityPage = useMemo(() => {
+    if (!primaryActivity?.pageId || primaryActivity.pageId === currentPageKey) return null;
+    return canvasPages.find((p) => p.id === primaryActivity.pageId) ?? null;
+  }, [canvasPages, currentPageKey, primaryActivity?.pageId]);
 
   // Report live viewer focus to the server so agents know what Page/Screen the human is viewing.
   const lastFocusKeyRef = useRef<string>("");
@@ -1001,8 +1023,10 @@ export function LiveboardSurface({
                 <CanvasView
                   key={`${snapshot.board.id}:${resolvedPageId}`}
                   layout={layout}
+                  activePageId={currentPageKey}
                   annotationsByScreen={annotationsByScreen}
                   activityByScreen={activityByScreen}
+                  activeActivities={boardActivities}
                   activeStateByScreen={activeStateByScreen}
                   activeTool={activeTool}
                   drawColor={drawColor}
@@ -1018,7 +1042,7 @@ export function LiveboardSurface({
                   onSelectScreenState={handleSelectScreenState}
                 />
 
-                {orderedScreens.length === 0 && (
+                {orderedScreens.length === 0 && !hasGhostOnCurrentPage && (
                   <div
                     className="lb-empty-state"
                     data-page-empty=""
@@ -1076,12 +1100,54 @@ export function LiveboardSurface({
                       </div>
                     ) : (
                       <>
-                        <p className="lb-empty-title">{activePage?.title ?? "Empty page"}</p>
+                        <p className="lb-empty-title">{activePage?.title ?? "Canvas ready"}</p>
                         <p className="lb-empty-body">
-                          Capture or upload screens to this page with{" "}
-                          <code>--page {resolvedPageId}</code>.
+                          Connect your agent or ask it to capture pages, build a storyboard, or
+                          drop an HTML prototype — screens stream right onto this canvas.
                         </p>
+                        {connectedAgents.length === 0 && host.getAgentConnections && (
+                          <button
+                            type="button"
+                            className="lb-cpill lb-empty-connect-btn"
+                            data-connect-agents-btn=""
+                            onClick={() => setConnectOpen(true)}
+                          >
+                            <span className="lb-cpill-ags" aria-hidden="true">
+                              {CONNECT_PILL_AGENTS.map((agentId) => (
+                                <span key={agentId} className="lb-cpill-ag">
+                                  <AgentIcon agent={agentId} size={15} />
+                                </span>
+                              ))}
+                            </span>
+                            <span className="lb-cpill-l">Connect agents</span>
+                          </button>
+                        )}
                       </>
+                    )}
+                  </div>
+                )}
+
+                {primaryActivity && (
+                  <div
+                    className={`lb-agent-hud ${primaryActivity.kind === "deleting" ? "lb-agent-hud-deleting" : ""}`}
+                    data-agent-presence-hud=""
+                    data-agent-activity-kind={primaryActivity.kind ?? "updating"}
+                    role="status"
+                    aria-live="polite"
+                  >
+                    <AgentMatrixGlyph />
+                    <span className="lb-agent-hud-label">{primaryActivity.label}</span>
+                    {boardActivities.length > 1 && (
+                      <span className="lb-agent-hud-more">+{boardActivities.length - 1}</span>
+                    )}
+                    {primaryActivityPage && (
+                      <button
+                        type="button"
+                        className="lb-agent-hud-jump"
+                        onClick={() => handleSelectPage(primaryActivityPage.id)}
+                      >
+                        on {primaryActivityPage.title}
+                      </button>
                     )}
                   </div>
                 )}
