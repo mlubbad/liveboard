@@ -20,7 +20,6 @@
 
 .lb-light {
   --lb-ground: #f3f4f6;
-  --lb-grid-dot: rgba(17, 24, 39, 0.11);
   --lb-surface: rgba(255, 255, 255, 0.92);
   --lb-surface-solid: #ffffff;
   --lb-surface-hover: #f0f2f5;
@@ -38,7 +37,6 @@
 
 .lb-dark {
   --lb-ground: #111216;
-  --lb-grid-dot: rgba(255, 255, 255, 0.09);
   --lb-surface: rgba(24, 26, 32, 0.92);
   --lb-surface-solid: #181a20;
   --lb-surface-hover: #232630;
@@ -387,14 +385,6 @@
 
 .lb-stage-grabbing {
   cursor: grabbing !important;
-}
-
-.lb-grid {
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-  background-image: radial-gradient(circle, var(--lb-grid-dot) 1px, transparent 1px);
-  background-size: 24px 24px;
 }
 
 .lb-world {

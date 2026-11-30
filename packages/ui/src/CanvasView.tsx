@@ -252,7 +252,6 @@ export const CanvasView = memo(function CanvasView({
   renderCountRef.current += 1;
 
   const stageRef = useRef<HTMLDivElement>(null);
-  const gridRef = useRef<HTMLDivElement>(null);
   const worldRef = useRef<HTMLDivElement>(null);
   const controllerRef = useRef<CameraController | null>(null);
   const gestureRef = useRef<CanvasGesture>({ kind: "idle" });
@@ -285,7 +284,6 @@ export const CanvasView = memo(function CanvasView({
     const ctrl = controllerRef.current!;
     ctrl.bind({
       world: worldRef.current,
-      grid: gridRef.current,
       zoomReadout: zoomReadoutRef.current,
     });
     if (!hasFittedRef.current) {
@@ -304,7 +302,6 @@ export const CanvasView = memo(function CanvasView({
   useEffect(() => {
     controllerRef.current?.bind({
       world: worldRef.current,
-      grid: gridRef.current,
       zoomReadout: zoomReadoutRef.current,
     });
   }, [zoomReadoutRef, layout]);
@@ -484,7 +481,6 @@ export const CanvasView = memo(function CanvasView({
       onPointerUp={handlePointerUp}
       onPointerCancel={handlePointerUp}
     >
-      <div ref={gridRef} className="lb-grid" aria-hidden="true" />
       <div ref={worldRef} className="lb-world" data-liveboard-world="">
         {layout.sections.map((sectionLayout) => (
           <SectionHeading key={sectionLayout.section.id} sectionLayout={sectionLayout} />

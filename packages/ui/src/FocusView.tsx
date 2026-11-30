@@ -96,7 +96,6 @@ export const FocusView = memo(function FocusView({
     const ctrl = controllerRef.current!;
     ctrl.bind({
       world: worldRef.current,
-      grid: null,
       zoomReadout: zoomReadoutRef.current,
     });
     fitScreen(false);

@@ -1,10 +1,9 @@
 // Zero-React-rerender CameraController for 60-120fps pan and zoom.
-// Writes transforms directly to the GPU-composited world layer and dot grid via rAF.
+// Writes transforms directly to the GPU-composited world layer via rAF.
 // Explicit gesture state (no scattered booleans); user input cancels any active glide immediately.
 
 import { clampZoom, zoomAroundPoint, type Camera, type Point } from "@liveboard/core";
 
-const GRID_CELL_BASE = 24;
 const GLIDE_DURATION_MS = 260;
 
 /** cubic-bezier(0.19, 1, 0.22, 1) ease-out curve. */
@@ -14,13 +13,12 @@ function easeOutExpo(t: number): number {
 
 export interface CameraDomTargets {
   world: HTMLElement | null;
-  grid: HTMLElement | null;
   zoomReadout: HTMLElement | null;
 }
 
 export class CameraController {
   private camera: Camera;
-  private targets: CameraDomTargets = { world: null, grid: null, zoomReadout: null };
+  private targets: CameraDomTargets = { world: null, zoomReadout: null };
   private rafId: number | null = null;
   private glideRafId: number | null = null;
   private dirty = false;
@@ -125,7 +123,7 @@ export class CameraController {
 
   applyNow(): void {
     const { x, y, zoom } = this.camera;
-    const { world, grid, zoomReadout } = this.targets;
+    const { world, zoomReadout } = this.targets;
     if (world) {
       world.style.transform = `translate3d(${x}px, ${y}px, 0) scale(${zoom})`;
       // Screen-legible label & bubble scaling (pure CSS vars — zero React re-renders).
@@ -138,14 +136,6 @@ export class CameraController {
       world.dataset.cameraZoom = String(Number(zoom.toFixed(4)));
       world.dataset.cameraX = String(Math.round(x));
       world.dataset.cameraY = String(Math.round(y));
-    }
-    if (grid) {
-      // Keep dot spacing comfortable across deep zoom-out by stepping grid octave cleanly.
-      let cell = GRID_CELL_BASE * zoom;
-      while (cell < 14) cell *= 2;
-      while (cell > 48) cell /= 2;
-      grid.style.backgroundSize = `${cell}px ${cell}px`;
-      grid.style.backgroundPosition = `${x}px ${y}px`;
     }
     if (zoomReadout) {
       zoomReadout.textContent = `${Math.round(zoom * 100)}%`;
