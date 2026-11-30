@@ -1207,14 +1207,24 @@ try {
   await page.waitForTimeout(140);
   await page.screenshot({ path: join(shotsDir, "11-proposals-canvas.png") });
 
-  // Click "See proposed change" -> opens Focus mode directly in Split diff view!
+  // Click Compare -> opens Focus mode directly in Split diff view (unobstructed — note stays tucked behind icon button!)
   await page.locator(`[data-compare-btn="${scrUpgrade.id}"]`).click();
   await page.locator(`[data-liveboard-focus="${scrUpgrade.id}"]`).waitFor({ state: "visible" });
   await page.locator("[data-focus-compare-bar]").waitFor({ state: "visible" });
   await page.locator("[data-split-slider]").waitFor({ state: "visible" });
-  await page.locator("[data-focus-proposal-summary]").waitFor({ state: "visible" });
+  assert.equal(
+    await page.locator("[data-focus-proposal-summary]").count(),
+    0,
+    "Proposal summary note must not cover the artboard by default",
+  );
   await page.waitForTimeout(140);
   await page.screenshot({ path: join(shotsDir, "12-proposals-focus-split.png") });
+
+  // Clicking the Note icon opens the non-overlapping solid note popover cleanly, and clicking again closes it
+  await page.locator("[data-focus-proposal-note-btn]").click();
+  await page.locator("[data-focus-proposal-summary]").waitFor({ state: "visible" });
+  await page.locator("[data-focus-proposal-note-btn]").click();
+  await page.locator("[data-focus-proposal-summary]").waitFor({ state: "hidden" });
 
   // Drag the split slider handle right & test keyboard ArrowRight -> split percentage updates!
   const handleBox = await page.locator("[data-split-handle]").boundingBox();

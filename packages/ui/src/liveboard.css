@@ -3636,3 +3636,97 @@
     }
   }
 }
+
+/* Compact Pierre icon badges & non-overlapping Focus note popover */
+.lb-diff-icon-badge,
+.lb-html-icon-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 6px;
+  flex: none;
+  border: 1px solid transparent;
+}
+
+.lb-html-icon-badge {
+  background: rgba(16, 185, 129, 0.14);
+  color: #10b981;
+  border-color: rgba(16, 185, 129, 0.28);
+}
+
+.lb-working-pill-icon {
+  padding: 3px 6px;
+  gap: 0;
+}
+
+.lb-sidebar-diff-count {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.lb-sidebar-pending-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 18px;
+  padding: 0;
+}
+
+.lb-comments-unread-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.lb-focus-open-btn {
+  text-decoration: none;
+}
+
+.lb-focus-note-popover {
+  position: absolute;
+  top: 56px;
+  left: 16px;
+  z-index: 32;
+  width: 360px;
+  max-width: calc(100vw - 32px);
+  max-height: 260px;
+  overflow-y: auto;
+  padding: 12px 14px;
+  border-radius: var(--lb-radius-lg);
+  background: var(--lb-surface-solid);
+  border: 1px solid var(--lb-border-strong);
+  box-shadow: var(--lb-hud-shadow);
+  color: var(--lb-fg);
+  opacity: 1;
+  transform: translateY(0);
+  transition: opacity 160ms var(--lb-ease-out), transform 180ms var(--lb-ease-out);
+
+  @starting-style {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+}
+
+.lb-focus-note-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--lb-fg);
+}
+
+.lb-focus-note-body {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--lb-fg-muted);
+  white-space: pre-wrap;
+  user-select: text;
+}

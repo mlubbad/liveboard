@@ -3,17 +3,19 @@
 
 import { useEffect, useRef, useState } from "react";
 import {
-  Check,
-  FileText,
-  Film,
-  Map as MapIcon,
-  MessageCircle,
-  Moon,
-  PanelLeftClose,
-  Plus,
-  Settings,
-  Sun,
-} from "lucide-react";
+  IconCheck,
+  IconComment,
+  IconFileText,
+  IconGear,
+  IconMap,
+  IconMoon,
+  IconPlus,
+  IconSidebarLeft,
+  IconSun,
+  IconSymbolDiffstat,
+  IconWaiting,
+  IconWorkflow,
+} from "@pierre/icons";
 import {
   isDividerPage,
   isStoryboardPage,
@@ -217,7 +219,7 @@ export function PagesSidebar({
                 title="Settings"
                 onClick={() => setSettingsOpen((v) => !v)}
               >
-                <Settings size={14} />
+                <IconGear size={14} />
               </button>
               {settingsOpen && (
                 <div
@@ -254,7 +256,7 @@ export function PagesSidebar({
                           className={`lb-segmented-btn ${theme === "light" ? "lb-segmented-btn-active" : ""}`}
                           onClick={() => onThemeChange("light")}
                         >
-                          <Sun size={12} />
+                          <IconSun size={12} />
                           <span>Light</span>
                         </button>
                         <button
@@ -262,7 +264,7 @@ export function PagesSidebar({
                           className={`lb-segmented-btn ${theme === "dark" ? "lb-segmented-btn-active" : ""}`}
                           onClick={() => onThemeChange("dark")}
                         >
-                          <Moon size={12} />
+                          <IconMoon size={12} />
                           <span>Dark</span>
                         </button>
                       </div>
@@ -280,7 +282,7 @@ export function PagesSidebar({
             title="Hide pages ([)"
             onClick={onCollapse}
           >
-            <PanelLeftClose size={15} />
+            <IconSidebarLeft size={15} />
           </button>
         </div>
       </div>
@@ -296,7 +298,7 @@ export function PagesSidebar({
             title="New page"
             onClick={() => setAddState({ kind: "editing", title: "", submitting: false })}
           >
-            <Plus size={14} />
+            <IconPlus size={14} />
           </button>
         )}
       </div>
@@ -365,7 +367,7 @@ export function PagesSidebar({
                 onClick={() => onSelectPage(entry.page.id)}
               >
                 <span className="lb-sidebar-page-icon" aria-hidden="true">
-                  {isMapLike ? <MapIcon size={14} /> : <FileText size={14} />}
+                  {isMapLike ? <IconMap size={14} /> : <IconFileText size={14} />}
                 </span>
                 <span className="lb-sidebar-page-title">{entry.page.title}</span>
                 <span className="lb-sidebar-page-meta">
@@ -374,8 +376,10 @@ export function PagesSidebar({
                       className="lb-sidebar-diff-count"
                       data-page-proposal-count={entry.page.id}
                       title={`${entry.proposalCount} proposed ${entry.proposalCount === 1 ? "change" : "changes"}`}
+                      aria-label={`${entry.proposalCount} proposed ${entry.proposalCount === 1 ? "change" : "changes"}`}
                     >
-                      {entry.proposalCount} {entry.proposalCount === 1 ? "diff" : "diffs"}
+                      <IconSymbolDiffstat size={11} />
+                      <span>{entry.proposalCount}</span>
                     </span>
                   )}
                   {entry.unreadReplyCount > 0 ? (
@@ -393,14 +397,16 @@ export function PagesSidebar({
                         className="lb-sidebar-anno-pill"
                         title={`${entry.openAnnotationCount} open ${entry.openAnnotationCount === 1 ? "comment" : "comments"}`}
                       >
-                        <MessageCircle size={10} />
+                        <IconComment size={10} />
                         <span>{entry.openAnnotationCount}</span>
                       </span>
                     )
                   )}
                   <span className="lb-sidebar-count">{entry.screenCount}</span>
                   {isActive && (
-                    <Check size={13} className="lb-sidebar-check" aria-hidden="true" />
+                    <span className="lb-sidebar-check" aria-hidden="true">
+                      <IconCheck size={13} />
+                    </span>
                   )}
                 </span>
               </button>
@@ -459,7 +465,7 @@ export function PagesSidebar({
                 })
               }
             >
-              <Plus size={14} />
+              <IconPlus size={14} />
             </button>
           )}
         </div>
@@ -557,7 +563,7 @@ export function PagesSidebar({
                 onClick={() => onSelectPage(entry.page.id)}
               >
                 <span className="lb-sidebar-page-icon" aria-hidden="true">
-                  <Film size={14} />
+                  <IconWorkflow size={14} />
                 </span>
                 <span className="lb-sidebar-page-title">{entry.page.title}</span>
                 <span className="lb-sidebar-page-meta">
@@ -565,20 +571,24 @@ export function PagesSidebar({
                     <span
                       className="lb-sidebar-pending-pill"
                       data-storyboard-pending={entry.page.id}
+                      title="Waiting for agent"
+                      aria-label="Waiting for agent"
                     >
-                      Pending
+                      <IconWaiting size={11} />
                     </span>
                   ) : (
                     <>
                       {entry.proposalCount > 0 && (
-                    <span
-                      className="lb-sidebar-diff-count"
-                      data-page-proposal-count={entry.page.id}
-                      title={`${entry.proposalCount} proposed ${entry.proposalCount === 1 ? "change" : "changes"}`}
-                    >
-                      {entry.proposalCount} {entry.proposalCount === 1 ? "diff" : "diffs"}
-                    </span>
-                  )}
+                        <span
+                          className="lb-sidebar-diff-count"
+                          data-page-proposal-count={entry.page.id}
+                          title={`${entry.proposalCount} proposed ${entry.proposalCount === 1 ? "change" : "changes"}`}
+                          aria-label={`${entry.proposalCount} proposed ${entry.proposalCount === 1 ? "change" : "changes"}`}
+                        >
+                          <IconSymbolDiffstat size={11} />
+                          <span>{entry.proposalCount}</span>
+                        </span>
+                      )}
                       {entry.unreadReplyCount > 0 ? (
                         <span
                           className="lb-sidebar-unread-pill"
@@ -594,7 +604,7 @@ export function PagesSidebar({
                             className="lb-sidebar-anno-pill"
                             title={`${entry.openAnnotationCount} open ${entry.openAnnotationCount === 1 ? "comment" : "comments"}`}
                           >
-                            <MessageCircle size={10} />
+                            <IconComment size={10} />
                             <span>{entry.openAnnotationCount}</span>
                           </span>
                         )
@@ -603,7 +613,9 @@ export function PagesSidebar({
                     </>
                   )}
                   {isActive && (
-                    <Check size={13} className="lb-sidebar-check" aria-hidden="true" />
+                    <span className="lb-sidebar-check" aria-hidden="true">
+                      <IconCheck size={13} />
+                    </span>
                   )}
                 </span>
               </button>

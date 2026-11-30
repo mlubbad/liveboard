@@ -2,7 +2,17 @@
 // (80 px Paper gaps), driven by CameraController with ZERO React re-renders during pan/zoom.
 
 import { memo, useCallback, useEffect, useMemo, useRef } from "react";
-import { ArrowUpRight, Check, ExternalLink, GitCompareArrows, Maximize2, RefreshCw } from "lucide-react";
+import {
+  IconArrowsExpand,
+  IconArrowUpRight,
+  IconCheck,
+  IconCode,
+  IconDiffAdd,
+  IconDiffDeleted,
+  IconDiffModified,
+  IconDiffSplit,
+  IconRefresh,
+} from "@pierre/icons";
 import {
   fitCamera,
   type ActiveTool,
@@ -45,6 +55,17 @@ function proposalBadgeLabel(kind: ProposalKind): string {
       return "Proposed removal";
     case "change":
       return "Proposed change";
+  }
+}
+
+function ProposalIcon({ kind, size = 13 }: { kind: ProposalKind; size?: number }) {
+  switch (kind) {
+    case "addition":
+      return <IconDiffAdd size={size} />;
+    case "removal":
+      return <IconDiffDeleted size={size} />;
+    case "change":
+      return <IconDiffModified size={size} />;
   }
 }
 
@@ -141,10 +162,12 @@ const ArtboardCard = memo(function ArtboardCard({
             <span className="lb-system-beat-kicker">Behind the scenes</span>
             {proposalKind && (
               <span
-                className={`lb-diff-tag lb-diff-tag-${proposalKind}`}
+                className={`lb-diff-icon-badge lb-diff-tag-${proposalKind}`}
                 data-proposal-badge={proposalKind}
+                title={proposalBadgeLabel(proposalKind)}
+                aria-label={proposalBadgeLabel(proposalKind)}
               >
-                {proposalBadgeLabel(proposalKind)}
+                <ProposalIcon kind={proposalKind} size={13} />
               </span>
             )}
             {screen.beat?.branchLabel && (
@@ -197,21 +220,32 @@ const ArtboardCard = memo(function ArtboardCard({
           </span>
           {proposalKind && (
             <span
-              className={`lb-diff-tag lb-diff-tag-${proposalKind}`}
+              className={`lb-diff-icon-badge lb-diff-tag-${proposalKind}`}
               data-proposal-badge={proposalKind}
+              title={proposalBadgeLabel(proposalKind)}
+              aria-label={proposalBadgeLabel(proposalKind)}
             >
-              {proposalBadgeLabel(proposalKind)}
+              <ProposalIcon kind={proposalKind} size={13} />
             </span>
           )}
           {isHtml && (
-            <span className="lb-html-badge" data-html-badge={screen.id}>
-              HTML
+            <span
+              className="lb-html-icon-badge"
+              data-html-badge={screen.id}
+              title="Interactive HTML"
+              aria-label="Interactive HTML"
+            >
+              <IconCode size={12} />
             </span>
           )}
           {activity && (
-            <span className="lb-working-pill" data-screen-working={screen.id}>
+            <span
+              className="lb-working-pill lb-working-pill-icon"
+              data-screen-working={screen.id}
+              title={activity.label}
+              aria-label={activity.label}
+            >
               <AgentMatrixGlyph />
-              <span>Agent working</span>
             </span>
           )}
           {metaBadge && <span className="lb-artboard-pill">{metaBadge}</span>}
@@ -222,14 +256,14 @@ const ArtboardCard = memo(function ArtboardCard({
               type="button"
               className="lb-chip-btn lb-compare-btn"
               data-compare-btn={screen.id}
-              title="Compare before and after in Focus mode"
+              aria-label={`Compare ${screen.title}`}
+              title="Compare before and after"
               onClick={(e) => {
                 e.stopPropagation();
                 onCompareProposed(screen.id, firstProposed.id);
               }}
             >
-              <GitCompareArrows size={12} />
-              <span>Compare</span>
+              <IconDiffSplit size={12} />
             </button>
           )}
           {screen.captureSpec && host.recaptureScreen && (
@@ -245,7 +279,7 @@ const ArtboardCard = memo(function ArtboardCard({
                 void host.recaptureScreen!(screen.id);
               }}
             >
-              <RefreshCw size={12} />
+              <IconRefresh size={12} />
             </button>
           )}
           <button
@@ -258,8 +292,7 @@ const ArtboardCard = memo(function ArtboardCard({
               onFocus(screen.id);
             }}
           >
-            <Maximize2 size={13} />
-            <span>Focus</span>
+            <IconArrowsExpand size={12} />
           </button>
           {screen.url && (
             <button
@@ -273,7 +306,7 @@ const ArtboardCard = memo(function ArtboardCard({
                 else window.open(screen.url!, "_blank", "noopener,noreferrer");
               }}
             >
-              <ExternalLink size={13} />
+              <IconArrowUpRight size={12} />
             </button>
           )}
         </div>
@@ -335,7 +368,7 @@ const ArtboardCard = memo(function ArtboardCard({
             <span className="lb-state-btn-label">
               {proposedStates.length > 0 ? screen.stateLabel || "Current" : screen.stateLabel || "Default"}
             </span>
-            {!activeVariant && <Check size={12} className="lb-state-btn-check" aria-hidden="true" />}
+            {!activeVariant && <IconCheck size={12} className="lb-state-btn-check" />}
           </button>
           {proposedStates.map((st) => {
             const isActive = activeVariant?.id === st.id;
@@ -352,10 +385,10 @@ const ArtboardCard = memo(function ArtboardCard({
                 }
               >
                 <span className="lb-state-btn-main">
-                  <GitCompareArrows size={12} className="lb-state-btn-icon" aria-hidden="true" />
+                  <IconDiffModified size={12} className="lb-state-btn-icon" />
                   <span className="lb-state-btn-label">{st.label}</span>
                 </span>
-                {isActive && <Check size={12} className="lb-state-btn-check" aria-hidden="true" />}
+                {isActive && <IconCheck size={12} className="lb-state-btn-check" />}
               </button>
             );
           })}
@@ -378,12 +411,10 @@ const ArtboardCard = memo(function ArtboardCard({
                 }
               >
                 <span className="lb-state-btn-main">
-                  {isJump && (
-                    <ArrowUpRight size={12} className="lb-state-btn-icon" aria-hidden="true" />
-                  )}
+                  {isJump && <IconArrowUpRight size={12} className="lb-state-btn-icon" />}
                   <span className="lb-state-btn-label">{st.label}</span>
                 </span>
-                {isActive && <Check size={12} className="lb-state-btn-check" aria-hidden="true" />}
+                {isActive && <IconCheck size={12} className="lb-state-btn-check" />}
               </button>
             );
           })}
@@ -935,9 +966,8 @@ export const CanvasView = memo(function CanvasView({
             <div className="lb-artboard-head">
               <div className="lb-artboard-titles">
                 <span className="lb-artboard-title">{act.title || "New screen"}</span>
-                <span className="lb-working-pill">
+                <span className="lb-working-pill lb-working-pill-icon" title={act.label}>
                   <AgentMatrixGlyph />
-                  <span>Agent working</span>
                 </span>
               </div>
             </div>

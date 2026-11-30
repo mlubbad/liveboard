@@ -4,21 +4,23 @@
 
 import { memo, useCallback, useEffect, useRef, useState } from "react";
 import {
-  ArrowLeft,
-  ArrowUpRight,
-  Check,
-  ChevronLeft,
-  ChevronRight,
-  Code2,
-  ExternalLink,
-  GitCompareArrows,
-  Image as ImageIcon,
-  Maximize,
-  Minus,
-  MoveHorizontal,
-  Plus,
-  RefreshCw,
-} from "lucide-react";
+  IconArrow,
+  IconArrowsExpand,
+  IconArrowsUpDown,
+  IconArrowUpRight,
+  IconCheck,
+  IconChevron,
+  IconCode,
+  IconDiffAdd,
+  IconDiffDeleted,
+  IconDiffModified,
+  IconImage,
+  IconMinus,
+  IconNote,
+  IconPlus,
+  IconRefresh,
+  IconX,
+} from "@pierre/icons";
 import {
   focusCamera,
   type ActiveTool,
@@ -45,6 +47,17 @@ function proposalBadgeLabel(kind: ProposalKind): string {
       return "Proposed removal";
     case "change":
       return "Proposed change";
+  }
+}
+
+function FocusProposalIcon({ kind, size = 14 }: { kind: ProposalKind; size?: number }) {
+  switch (kind) {
+    case "addition":
+      return <IconDiffAdd size={size} />;
+    case "removal":
+      return <IconDiffDeleted size={size} />;
+    case "change":
+      return <IconDiffModified size={size} />;
   }
 }
 
@@ -125,8 +138,10 @@ export const FocusView = memo(function FocusView({
     isProposedActive ? (initialCompareMode ?? "split") : "after",
   );
   const [splitPct, setSplitPct] = useState<number>(50);
+  const [noteOpen, setNoteOpen] = useState<boolean>(false);
 
   useEffect(() => {
+    setNoteOpen(false);
     if (isProposedActive) {
       setCompareMode(initialCompareMode ?? "split");
     } else {
@@ -313,7 +328,7 @@ export const FocusView = memo(function FocusView({
             onClick={onExit}
             title="Back to canvas (Esc)"
           >
-            <ArrowLeft size={14} />
+            <IconArrow size={14} />
             <span>Canvas</span>
             <kbd className="lb-kbd">Esc</kbd>
           </button>
@@ -322,16 +337,36 @@ export const FocusView = memo(function FocusView({
             <h1 className="lb-focus-title">{screen.title}</h1>
             {proposalKind && (
               <span
-                className={`lb-diff-tag lb-diff-tag-${proposalKind}`}
+                className={`lb-diff-icon-badge lb-diff-tag-${proposalKind}`}
                 data-focus-proposal-badge={proposalKind}
+                title={proposalBadgeLabel(proposalKind)}
+                aria-label={proposalBadgeLabel(proposalKind)}
               >
-                {proposalBadgeLabel(proposalKind)}
+                <FocusProposalIcon kind={proposalKind} size={14} />
               </span>
             )}
             {activeHtml && (
-              <span className="lb-html-badge" data-focus-html-badge="">
-                HTML
+              <span
+                className="lb-html-icon-badge"
+                data-focus-html-badge=""
+                title="Interactive HTML"
+                aria-label="Interactive HTML"
+              >
+                <IconCode size={12} />
               </span>
+            )}
+            {(proposalSummary || screen.note) && (
+              <button
+                type="button"
+                className={`lb-icon-btn lb-focus-note-toggle ${noteOpen ? "lb-icon-btn-active" : ""}`}
+                data-focus-proposal-note-btn=""
+                aria-label={noteOpen ? "Hide notes" : "Show notes"}
+                aria-expanded={noteOpen}
+                title={noteOpen ? "Hide notes" : "Show change notes"}
+                onClick={() => setNoteOpen((v) => !v)}
+              >
+                <IconNote size={14} />
+              </button>
             )}
             {activity && (
               <span className="lb-working-pill" data-screen-working={screen.id}>
@@ -340,7 +375,9 @@ export const FocusView = memo(function FocusView({
               </span>
             )}
             {((activeVariant && activeVariant.kind !== "proposed" ? activeVariant.label : null) ||
-              (!isProposedActive ? screen.stateLabel : null)) && (
+              (!isProposedActive && screen.stateLabel && screen.stateLabel.toLowerCase() !== "default"
+                ? screen.stateLabel
+                : null)) && (
               <span className="lb-artboard-pill" data-focus-active-state="">
                 {activeVariant?.label ?? screen.stateLabel}
               </span>
@@ -392,19 +429,21 @@ export const FocusView = memo(function FocusView({
                 type="button"
                 className={`lb-segmented-btn ${viewModeHtml ? "lb-segmented-btn-active" : ""}`}
                 data-focus-view="html"
+                title="Interactive HTML"
+                aria-label="Interactive HTML"
                 onClick={() => setViewModeHtml(true)}
               >
-                <Code2 size={12} />
-                <span>Live HTML</span>
+                <IconCode size={13} />
               </button>
               <button
                 type="button"
                 className={`lb-segmented-btn ${!viewModeHtml ? "lb-segmented-btn-active" : ""}`}
                 data-focus-view="snapshot"
+                title="Static snapshot"
+                aria-label="Static snapshot"
                 onClick={() => setViewModeHtml(false)}
               >
-                <ImageIcon size={12} />
-                <span>Snapshot</span>
+                <IconImage size={13} />
               </button>
             </div>
           )}
@@ -417,7 +456,7 @@ export const FocusView = memo(function FocusView({
               title="Previous screen (←)"
               onClick={() => prevScreen && onStepScreen(prevScreen.id)}
             >
-              <ChevronLeft size={15} />
+              <IconChevron size={13} style={{ transform: "rotate(90deg)" }} />
             </button>
             <span className="lb-step-counter">
               {index + 1} / {screens.length}
@@ -430,7 +469,7 @@ export const FocusView = memo(function FocusView({
               title="Next screen (→)"
               onClick={() => nextScreen && onStepScreen(nextScreen.id)}
             >
-              <ChevronRight size={15} />
+              <IconChevron size={13} style={{ transform: "rotate(-90deg)" }} />
             </button>
           </div>
 
@@ -445,7 +484,7 @@ export const FocusView = memo(function FocusView({
                 controllerRef.current?.glideZoomAt(0.8, { x: vp.width / 2, y: vp.height / 2 }, reduced);
               }}
             >
-              <Minus size={14} />
+              <IconMinus size={14} />
             </button>
             <span ref={zoomReadoutRef} className="lb-zoom-readout">
               100%
@@ -460,7 +499,7 @@ export const FocusView = memo(function FocusView({
                 controllerRef.current?.glideZoomAt(1.25, { x: vp.width / 2, y: vp.height / 2 }, reduced);
               }}
             >
-              <Plus size={14} />
+              <IconPlus size={14} />
             </button>
             <button
               type="button"
@@ -469,21 +508,21 @@ export const FocusView = memo(function FocusView({
               title="Fit screen (⌘0)"
               onClick={() => fitScreen(true)}
             >
-              <Maximize size={14} />
+              <IconArrowsExpand size={14} />
             </button>
           </div>
 
           {screen.captureSpec && host.recaptureScreen && (
             <button
               type="button"
-              className="lb-btn"
+              className="lb-icon-btn"
               data-focus-recapture=""
               disabled={Boolean(activity)}
+              aria-label={activity ? "Refreshing screen" : "Refresh screen"}
               title="Recapture screen in place"
               onClick={() => void host.recaptureScreen!(screen.id)}
             >
-              <RefreshCw size={14} />
-              <span>{activity ? "Refreshing…" : "Refresh"}</span>
+              <IconRefresh size={14} />
             </button>
           )}
 
@@ -492,8 +531,10 @@ export const FocusView = memo(function FocusView({
               href={screen.url}
               target="_blank"
               rel="noopener noreferrer"
-              className="lb-btn lb-btn-primary"
+              className="lb-icon-btn lb-focus-open-btn"
               data-focus-open-live=""
+              aria-label="Open live page"
+              title="Open live page"
               onClick={(e) => {
                 if (host.openExternalUrl) {
                   e.preventDefault();
@@ -501,8 +542,7 @@ export const FocusView = memo(function FocusView({
                 }
               }}
             >
-              <ExternalLink size={14} />
-              <span>Open live</span>
+              <IconArrowUpRight size={14} />
             </a>
           )}
         </div>
@@ -548,10 +588,6 @@ export const FocusView = memo(function FocusView({
                   className="lb-diff-split-layer"
                   style={{ clipPath: `inset(0 0 0 ${splitPct}%)` }}
                 />
-                <span className="lb-diff-corner lb-diff-corner-before">Before</span>
-                <span className="lb-diff-corner lb-diff-corner-after">
-                  {activeVariant?.label ?? "Proposed"}
-                </span>
                 <div
                   className="lb-diff-split-divider"
                   style={{ left: `${splitPct}%` }}
@@ -598,7 +634,7 @@ export const FocusView = memo(function FocusView({
                       }
                     }}
                   >
-                    <MoveHorizontal size={14} />
+                    <IconArrowsUpDown size={13} style={{ transform: "rotate(90deg)" }} />
                   </button>
                 </div>
               </div>
@@ -740,7 +776,7 @@ export const FocusView = memo(function FocusView({
                     : screen.stateLabel || "Default"}
                 </span>
               </span>
-              {!activeVariant && <Check size={12} className="lb-state-btn-check" aria-hidden="true" />}
+              {!activeVariant && <IconCheck size={12} className="lb-state-btn-check" />}
             </button>
             {proposedStates.map((st) => {
               const isActive = activeVariant?.id === st.id;
@@ -755,24 +791,15 @@ export const FocusView = memo(function FocusView({
                   onClick={() => onSelectState(isActive ? null : st.id, st.targetScreenId ?? null)}
                 >
                   <span className="lb-state-btn-main">
-                    <GitCompareArrows size={13} className="lb-state-btn-icon" aria-hidden="true" />
-                    <span className="lb-state-btn-text">
-                      <span className="lb-state-btn-label">{st.label}</span>
-                      {st.description && <span className="lb-state-btn-desc">{st.description}</span>}
-                    </span>
+                    <IconDiffModified size={13} className="lb-state-btn-icon" />
+                    <span className="lb-state-btn-label">{st.label}</span>
                   </span>
-                  {isActive && <Check size={12} className="lb-state-btn-check" aria-hidden="true" />}
+                  {isActive && <IconCheck size={12} className="lb-state-btn-check" />}
                 </button>
               );
             })}
             {proposedStates.length > 0 && regularStates.length > 0 && (
-              <>
-                <div className="lb-state-sep" role="separator" />
-                <div className="lb-state-rail-head">
-                  <span>States</span>
-                  <span className="lb-state-rail-count">{regularStates.length}</span>
-                </div>
-              </>
+              <div className="lb-state-sep" role="separator" />
             )}
             {regularStates.map((st) => {
               const isActive = activeVariant?.id === st.id;
@@ -788,15 +815,10 @@ export const FocusView = memo(function FocusView({
                   onClick={() => onSelectState(isActive ? null : st.id, st.targetScreenId ?? null)}
                 >
                   <span className="lb-state-btn-main">
-                    {isJump && (
-                      <ArrowUpRight size={13} className="lb-state-btn-icon" aria-hidden="true" />
-                    )}
-                    <span className="lb-state-btn-text">
-                      <span className="lb-state-btn-label">{st.label}</span>
-                      {st.description && <span className="lb-state-btn-desc">{st.description}</span>}
-                    </span>
+                    {isJump && <IconArrowUpRight size={13} className="lb-state-btn-icon" />}
+                    <span className="lb-state-btn-label">{st.label}</span>
                   </span>
-                  {isActive && <Check size={12} className="lb-state-btn-check" aria-hidden="true" />}
+                  {isActive && <IconCheck size={12} className="lb-state-btn-check" />}
                 </button>
               );
             })}
@@ -804,16 +826,27 @@ export const FocusView = memo(function FocusView({
         )}
       </div>
 
-      {proposalSummary ? (
-        <div className="lb-focus-note lb-focus-proposal-note" data-focus-proposal-summary="">
-          {proposalSummary}
-        </div>
-      ) : (
-        screen.note && (
-          <div className="lb-focus-note" data-focus-note="">
-            {screen.note}
+      {noteOpen && (proposalSummary || screen.note) && (
+        <div
+          className="lb-focus-note-popover"
+          data-focus-proposal-summary={proposalSummary ? "" : undefined}
+          data-focus-note={!proposalSummary && screen.note ? "" : undefined}
+          role="dialog"
+          aria-label="Screen notes"
+        >
+          <div className="lb-focus-note-head">
+            <span>{activeVariant?.label || "Notes"}</span>
+            <button
+              type="button"
+              className="lb-icon-btn"
+              aria-label="Close notes"
+              onClick={() => setNoteOpen(false)}
+            >
+              <IconX size={13} />
+            </button>
           </div>
-        )
+          <p className="lb-focus-note-body">{proposalSummary || screen.note}</p>
+        </div>
       )}
     </div>
   );

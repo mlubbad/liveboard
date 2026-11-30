@@ -3,7 +3,7 @@
 // Strictly host-neutral.
 
 import { memo, useMemo, useState } from "react";
-import { CheckCheck, CheckCircle2, MessageSquare, X } from "lucide-react";
+import { IconCheckCheck, IconCheckCircle, IconComment, IconX } from "@pierre/icons";
 import type { AgentHarnessId, ScreenAnnotation } from "@liveboard/core";
 import {
   AgentIcon,
@@ -89,7 +89,8 @@ export const CommentsPanel = memo(function CommentsPanel({
           <span>Comments</span>
           {counts.unread > 0 && (
             <span className="lb-comments-unread-badge" data-comments-unread-total="">
-              {counts.unread} new
+              <span className="lb-comment-unread-dot" aria-hidden="true" />
+              <span>{counts.unread}</span>
             </span>
           )}
         </div>
@@ -103,7 +104,7 @@ export const CommentsPanel = memo(function CommentsPanel({
               aria-label="Mark all replies read"
               onClick={onMarkAllRead}
             >
-              <CheckCheck size={14} />
+              <IconCheckCheck size={14} />
             </button>
           )}
           <button
@@ -114,7 +115,7 @@ export const CommentsPanel = memo(function CommentsPanel({
             aria-label="Close comments"
             onClick={onClose}
           >
-            <X size={14} />
+            <IconX size={14} />
           </button>
         </div>
       </div>
@@ -152,7 +153,7 @@ export const CommentsPanel = memo(function CommentsPanel({
       <div className="lb-comments-list">
         {filtered.length === 0 ? (
           <div className="lb-comments-empty" data-comments-empty="">
-            <MessageSquare size={18} className="lb-comments-empty-icon" />
+            <IconComment size={18} className="lb-comments-empty-icon" />
             <p>
               {filter === "unread"
                 ? "All caught up — no unseen agent replies."
@@ -187,11 +188,9 @@ export const CommentsPanel = memo(function CommentsPanel({
                     </span>
                   </span>
                   {ann.status === "resolved" && (
-                    <CheckCircle2
-                      size={12}
-                      className="lb-comment-resolved-icon"
-                      aria-label="Resolved"
-                    />
+                    <span className="lb-comment-resolved-icon" aria-label="Resolved">
+                      <IconCheckCircle size={12} />
+                    </span>
                   )}
                 </div>
 

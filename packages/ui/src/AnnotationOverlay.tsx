@@ -3,7 +3,7 @@
 // bubbles in screen-local 0..1 coordinates. Explicit discriminated union state only.
 
 import { memo, useCallback, useEffect, useRef, useState } from "react";
-import { Check, RotateCcw, Send, Trash2, X } from "lucide-react";
+import { IconArrowRight, IconCheck, IconReload, IconTrash, IconX } from "@pierre/icons";
 import type {
   ActiveTool,
   AgentHarnessId,
@@ -525,7 +525,7 @@ export const AnnotationOverlay = memo(function AnnotationOverlay({
                           )
                         }
                       >
-                        {ann.status === "resolved" ? <RotateCcw size={13} /> : <Check size={13} />}
+                        {ann.status === "resolved" ? <IconReload size={13} /> : <IconCheck size={13} />}
                       </button>
                     )}
                     {host.deleteAnnotation && (
@@ -539,7 +539,7 @@ export const AnnotationOverlay = memo(function AnnotationOverlay({
                           setState({ kind: "idle" });
                         }}
                       >
-                        <Trash2 size={13} />
+                        <IconTrash size={13} />
                       </button>
                     )}
                     <button
@@ -548,7 +548,7 @@ export const AnnotationOverlay = memo(function AnnotationOverlay({
                       title="Close"
                       onClick={() => setState({ kind: "idle" })}
                     >
-                      <X size={13} />
+                      <IconX size={13} />
                     </button>
                   </div>
                 </div>
@@ -609,7 +609,7 @@ export const AnnotationOverlay = memo(function AnnotationOverlay({
                       disabled={submitting || replyText.trim() === ""}
                       aria-label="Send reply"
                     >
-                      <Send size={12} />
+                      <IconArrowRight size={12} />
                     </button>
                   </form>
                 )}

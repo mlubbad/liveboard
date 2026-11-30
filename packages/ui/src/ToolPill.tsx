@@ -3,7 +3,14 @@
 // drawing colors + open/resolved comment visibility toggle.
 
 import { memo } from "react";
-import { ArrowUpRight, CheckCircle2, MessageSquare, MousePointer2, Pencil, Square } from "lucide-react";
+import {
+  IconArrowUpRight,
+  IconCheckCircle,
+  IconComment,
+  IconCursor,
+  IconPencil,
+  IconSquircle,
+} from "@pierre/icons";
 import type { ActiveTool } from "@liveboard/core";
 
 export const MARKUP_COLORS = [
@@ -17,13 +24,13 @@ const TOOLS: readonly {
   readonly id: ActiveTool;
   readonly label: string;
   readonly shortcut: string;
-  readonly icon: typeof MousePointer2;
+  readonly icon: typeof IconCursor;
 }[] = [
-  { id: "select", label: "Select", shortcut: "V", icon: MousePointer2 },
-  { id: "comment", label: "Comment", shortcut: "C", icon: MessageSquare },
-  { id: "draw", label: "Draw", shortcut: "D", icon: Pencil },
-  { id: "arrow", label: "Arrow", shortcut: "A", icon: ArrowUpRight },
-  { id: "rect", label: "Box", shortcut: "R", icon: Square },
+  { id: "select", label: "Select", shortcut: "V", icon: IconCursor },
+  { id: "comment", label: "Comment", shortcut: "C", icon: IconComment },
+  { id: "draw", label: "Draw", shortcut: "D", icon: IconPencil },
+  { id: "arrow", label: "Arrow", shortcut: "A", icon: IconArrowUpRight },
+  { id: "rect", label: "Box", shortcut: "R", icon: IconSquircle },
 ];
 
 export const ToolPill = memo(function ToolPill({
@@ -114,13 +121,13 @@ export const ToolPill = memo(function ToolPill({
                 aria-pressed={commentsOpen}
                 onClick={onToggleComments}
               >
-                <MessageSquare size={12} />
+                <IconComment size={12} />
                 <span>{openCount}</span>
                 {unreadCount > 0 && <span className="lb-tool-unread-dot" aria-hidden="true" />}
               </button>
             ) : (
               <span className="lb-bubble-counter" data-open-annotations-count="">
-                <MessageSquare size={12} />
+                <IconComment size={12} />
                 <span>{openCount}</span>
               </span>
             )}
@@ -130,10 +137,11 @@ export const ToolPill = memo(function ToolPill({
                 className={`lb-resolved-toggle ${showResolved ? "lb-resolved-toggle-on" : ""}`}
                 data-toggle-resolved=""
                 onClick={onToggleResolved}
-                title={showResolved ? "Hide resolved bubbles" : "Show resolved bubbles"}
+                aria-label={showResolved ? `Hide ${resolvedCount} resolved` : `Show ${resolvedCount} resolved`}
+                title={showResolved ? `Hide ${resolvedCount} resolved` : `Show ${resolvedCount} resolved`}
               >
-                <CheckCircle2 size={12} />
-                <span>{resolvedCount} resolved</span>
+                <IconCheckCircle size={12} />
+                <span>{resolvedCount}</span>
               </button>
             )}
           </div>

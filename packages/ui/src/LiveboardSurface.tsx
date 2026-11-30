@@ -4,19 +4,18 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  Check,
-  ChevronLeft,
-  ChevronRight,
-  Copy,
-  Maximize,
-  MessageSquare,
-  Minus,
-  Moon,
-  PanelLeftOpen,
-  Plus,
-  Settings,
-  Sun,
-} from "lucide-react";
+  IconArrowsExpand,
+  IconCheck,
+  IconChevron,
+  IconComment,
+  IconCopy,
+  IconGear,
+  IconMinus,
+  IconMoon,
+  IconPlus,
+  IconSidebarLeftOpen,
+  IconSun,
+} from "@pierre/icons";
 import {
   DEFAULT_PAGE_ID,
   isDividerPage,
@@ -974,7 +973,7 @@ export function LiveboardSurface({
                         title="Show pages ([)"
                         onClick={handleToggleSidebar}
                       >
-                        <PanelLeftOpen size={15} />
+                        <IconSidebarLeftOpen size={15} />
                       </button>
                       {boards.length > 1 ? (
                         <select
@@ -1021,7 +1020,7 @@ export function LiveboardSurface({
                         disabled={activeBeatIndex <= 0}
                         onClick={() => jumpToBeat(activeBeatIndex - 1)}
                       >
-                        <ChevronLeft size={14} />
+                        <IconChevron size={13} style={{ transform: "rotate(90deg)" }} />
                       </button>
                       <div className="lb-stepper-beats">
                         {orderedScreens.map((sc, idx) => (
@@ -1045,7 +1044,7 @@ export function LiveboardSurface({
                         disabled={activeBeatIndex >= orderedScreens.length - 1}
                         onClick={() => jumpToBeat(activeBeatIndex + 1)}
                       >
-                        <ChevronRight size={14} />
+                        <IconChevron size={13} style={{ transform: "rotate(-90deg)" }} />
                       </button>
                     </nav>
                   )}
@@ -1086,7 +1085,7 @@ export function LiveboardSurface({
                         title="Zoom out (⌘-)"
                         onClick={() => canvasHandleRef.current?.zoomOut()}
                       >
-                        <Minus size={14} />
+                        <IconMinus size={14} />
                       </button>
                       <span
                         ref={zoomReadoutRef}
@@ -1102,7 +1101,7 @@ export function LiveboardSurface({
                         title="Zoom in (⌘+)"
                         onClick={() => canvasHandleRef.current?.zoomIn()}
                       >
-                        <Plus size={14} />
+                        <IconPlus size={14} />
                       </button>
                       <button
                         type="button"
@@ -1112,7 +1111,7 @@ export function LiveboardSurface({
                         data-fit-btn=""
                         onClick={() => canvasHandleRef.current?.fitAll()}
                       >
-                        <Maximize size={14} />
+                        <IconArrowsExpand size={14} />
                       </button>
                     </div>
 
@@ -1127,7 +1126,7 @@ export function LiveboardSurface({
                           title="Settings"
                           onClick={() => setHudSettingsOpen((v) => !v)}
                         >
-                          <Settings size={14} />
+                          <IconGear size={14} />
                         </button>
                         {hudSettingsOpen && (
                           <div
@@ -1175,7 +1174,7 @@ export function LiveboardSurface({
                       }
                       onClick={() => setCommentsOpen((v) => !v)}
                     >
-                      <MessageSquare size={14} />
+                      <IconComment size={14} />
                       {totalUnreadCount > 0 && (
                         <span className="lb-hud-unread-badge" data-hud-unread-count="">
                           {totalUnreadCount}
@@ -1192,7 +1191,7 @@ export function LiveboardSurface({
                         title={`Switch to ${theme === "dark" ? "light" : "dark"} mode`}
                         onClick={() => onThemeChange(theme === "dark" ? "light" : "dark")}
                       >
-                        {theme === "dark" ? <Sun size={14} /> : <Moon size={14} />}
+                        {theme === "dark" ? <IconSun size={14} /> : <IconMoon size={14} />}
                       </button>
                     )}
                   </div>
@@ -1269,9 +1268,9 @@ export function LiveboardSurface({
                             }}
                           >
                             {copiedStoryboardId === activePage.id ? (
-                              <Check size={13} />
+                              <IconCheck size={13} />
                             ) : (
-                              <Copy size={13} />
+                              <IconCopy size={13} />
                             )}
                             <span>
                               {copiedStoryboardId === activePage.id

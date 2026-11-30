@@ -3,7 +3,7 @@
 // Strictly host-neutral — zero fetch, EventSource, location, or localStorage calls.
 
 import { useCallback, useEffect, useState } from "react";
-import { Check, Copy, ExternalLink, Minus, Plus, X } from "lucide-react";
+import { IconArrowUpRight, IconCheck, IconCopy, IconMinus, IconPlus, IconX } from "@pierre/icons";
 import type {
   AgentConnectionsStatus,
   AgentHarnessId,
@@ -145,7 +145,7 @@ export function ConnectAgentsModal({
             aria-label="Close"
             onClick={onClose}
           >
-            <X size={16} />
+            <IconX size={15} />
           </button>
         </header>
 
@@ -201,7 +201,7 @@ export function ConnectAgentsModal({
               {/* Step 1: Server running */}
               <div className="lb-connect-step">
                 <span className="lb-step-badge lb-step-done" aria-hidden="true">
-                  <Check size={12} strokeWidth={2.8} />
+                  <IconCheck size={12} />
                 </span>
                 <div className="lb-step-content">
                   <div className="lb-step-title">Liveboard running locally</div>
@@ -217,7 +217,7 @@ export function ConnectAgentsModal({
                   className={`lb-step-badge ${activeAgent.connected ? "lb-step-done" : ""}`}
                   aria-hidden="true"
                 >
-                  {activeAgent.connected ? <Check size={12} strokeWidth={2.8} /> : "2"}
+                  {activeAgent.connected ? <IconCheck size={12} /> : "2"}
                 </span>
                 <div className="lb-step-content">
                   <div className="lb-step-title">
@@ -232,7 +232,7 @@ export function ConnectAgentsModal({
                         <div className="lb-connect-card-main">{activeAgent.description}</div>
                         {activeAgent.connected && activeAgent.configPath && (
                           <div className="lb-connect-card-status" data-agent-installed-status="">
-                            <Check size={12} />
+                            <IconCheck size={12} />
                             <span>Connected in {activeAgent.configPath}</span>
                           </div>
                         )}
@@ -278,9 +278,9 @@ export function ConnectAgentsModal({
                             onClick={() => void handleCopy("reload-claude", "/reload-plugins")}
                           >
                             {copiedKey === "reload-claude" ? (
-                              <Check size={12} />
+                              <IconCheck size={12} />
                             ) : (
-                              <Copy size={12} />
+                              <IconCopy size={12} />
                             )}
                             <span>{copiedKey === "reload-claude" ? "Copied" : "Copy"}</span>
                           </button>
@@ -312,7 +312,7 @@ export function ConnectAgentsModal({
                       <span>
                         {activeAgent.canAutoInstall ? "Or, install manually" : "Connection details"}
                       </span>
-                      {manualOpen ? <Minus size={14} /> : <Plus size={14} />}
+                      {manualOpen ? <IconMinus size={14} /> : <IconPlus size={14} />}
                     </button>
 
                     {manualOpen && (
@@ -331,7 +331,7 @@ export function ConnectAgentsModal({
                                   }
                                 }}
                               >
-                                <ExternalLink size={12} />
+                                <IconArrowUpRight size={12} />
                                 <span>Open app link</span>
                               </a>
                             )}
@@ -341,7 +341,7 @@ export function ConnectAgentsModal({
                               data-copy-manual=""
                               onClick={() => void handleCopy("manual", activeAgent.manualSnippet)}
                             >
-                              {copiedKey === "manual" ? <Check size={12} /> : <Copy size={12} />}
+                              {copiedKey === "manual" ? <IconCheck size={12} /> : <IconCopy size={12} />}
                               <span>{copiedKey === "manual" ? "Copied" : "Copy"}</span>
                             </button>
                           </div>
@@ -359,7 +359,7 @@ export function ConnectAgentsModal({
                   className={`lb-step-badge ${activeAgent.connected ? "lb-step-done" : ""}`}
                   aria-hidden="true"
                 >
-                  {activeAgent.connected ? <Check size={12} strokeWidth={2.8} /> : "3"}
+                  {activeAgent.connected ? <IconCheck size={12} /> : "3"}
                 </span>
                 <div className="lb-step-content">
                   <div className="lb-step-title">Run your first prompt</div>
@@ -375,9 +375,9 @@ export function ConnectAgentsModal({
                       onClick={() => void handleCopy("connect-prompt", data.connectPrompt)}
                     >
                       {copiedKey === "connect-prompt" ? (
-                        <Check size={13} />
+                        <IconCheck size={13} />
                       ) : (
-                        <Copy size={13} />
+                        <IconCopy size={13} />
                       )}
                       <span>
                         {copiedKey === "connect-prompt"
@@ -397,7 +397,7 @@ export function ConnectAgentsModal({
                           data-copy-starter={idx}
                           onClick={() => void handleCopy(key, prompt)}
                         >
-                          {copied ? <Check size={13} /> : <Copy size={13} />}
+                          {copied ? <IconCheck size={13} /> : <IconCopy size={13} />}
                           <span>{copied ? "Copied!" : prompt}</span>
                         </button>
                       );
