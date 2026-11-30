@@ -36,6 +36,8 @@ export interface LiveboardHost {
   ): () => void;
   /** Resolve a content-addressed image hash to a loadable URL. */
   assetUrl(hash: string): string;
+  /** Resolve a content-addressed HTML prototype hash to a loadable iframe URL. */
+  htmlUrl?(hash: string): string;
   /** Open a screen's live URL externally (default host uses window.open). */
   openExternalUrl?(url: string): void;
   /** Slice 2: Plannotator message-bubble annotations & direct image markup. */

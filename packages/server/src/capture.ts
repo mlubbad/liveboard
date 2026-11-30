@@ -275,6 +275,51 @@ export class CaptureEngine {
     }
   }
 
+  /** Render raw HTML markup/prototype into a crisp 2x PNG snapshot for GPU-composited Canvas previews and annotated exports. */
+  async captureHtml(opts: {
+    readonly html: string;
+    readonly width?: number;
+    readonly height?: number;
+    readonly deviceScaleFactor?: number;
+    readonly colorScheme?: "light" | "dark";
+    readonly settleMs?: number;
+  }): Promise<CaptureResult> {
+    const viewport = {
+      width: Math.max(200, Math.min(3840, Math.round(opts.width ?? 1280))),
+      height: Math.max(160, Math.min(3840, Math.round(opts.height ?? 800))),
+    };
+    const scale = opts.deviceScaleFactor ?? DEFAULT_SCALE;
+    const browser = await this.getBrowser();
+
+    const context = await browser.newContext({
+      viewport,
+      deviceScaleFactor: scale,
+      colorScheme: opts.colorScheme ?? "light",
+    });
+
+    try {
+      const page = await context.newPage();
+      await page.setContent(opts.html, { waitUntil: "load", timeout: NAV_TIMEOUT_MS });
+      await waitForPaint(page, opts.settleMs ?? 80);
+
+      const buffer = await page.screenshot({ type: "png", fullPage: false });
+      const dims = readPngDimensions(buffer);
+      const naturalWidth = dims?.width ?? viewport.width * scale;
+      const naturalHeight = dims?.height ?? viewport.height * scale;
+      return {
+        buffer,
+        naturalWidth,
+        naturalHeight,
+        width: Math.round(naturalWidth / scale),
+        height: Math.round(naturalHeight / scale),
+        finalUrl: "about:blank",
+        pageTitle: await page.title(),
+      };
+    } finally {
+      await context.close();
+    }
+  }
+
   async close(): Promise<void> {
     if (!this.browserPromise) return;
     const browser = await this.browserPromise.catch(() => null);

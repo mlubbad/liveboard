@@ -25,9 +25,11 @@ Before starting, make sure Liveboard is running locally. If connecting to the Li
 6. **Refresh in place after code changes.** Call `liveboard_capture_screen({ recaptureScreenId })` instead of creating duplicate screens so the user sees a live `"Refreshing…"` badge and keeps every comment bubble intact.
 7. **Verify visually & never leak raw IDs.** Spot-check important captures with `liveboard_get_screen_image` to catch blank/error pages early, and never show raw internal IDs (`brd_*`, `pag_*`, `sec_*`, `scr_*`, `ann_*`) to the user — always use human titles.
 
-## Capturing screens cleanly
+## Capturing screens, HTML prototypes, and next states
 
 - Prefer `liveboard_capture_screen` for running `http://localhost` apps; use Playwright `steps` (`click`, `fill`, `hover`, `press`, `wait`), `theme` (`light` / `dark`), and explicit `width`/`height` (`1440×900` desktop, `390×844` mobile) to capture real interactive states.
+- Use `liveboard_write_html` to place self-contained HTML mockups and interactive prototypes directly onto any Page or Storyboard (Liveboard auto-renders a crisp 2× snapshot for 60 fps canvas navigation and serves the live interactive HTML in Focus mode).
+- Use `liveboard_add_screen_state` to attach clickable next-state action buttons (`"Click Share"`, `"Card declined"`, `"Empty state"`, or a jump to `targetScreenId`) onto any PNG or HTML screen instead of duplicating screens into a messy cyclic graph.
 - Use `liveboard_upload_screen` with a local `filePath` (never inline base64) for native macOS/iOS/Android screenshots or external captures.
 - Reuse the same `sectionTitle` within a Page or Storyboard so related screens or consecutive storyboard beats stay grouped in one section.
 

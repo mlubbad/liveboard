@@ -8,19 +8,21 @@ export type LiveboardGuideTopic = (typeof LIVEBOARD_GUIDE_TOPICS)[number];
 export const LIVEBOARD_GUIDES: Readonly<Record<LiveboardGuideTopic, string>> = {
   overview: `# Liveboard — Agent Guide
 
-Liveboard is a local, Paper-style infinite canvas of your **real running app**, organized into **Pages** (static screens & states) and **Storyboards** (step-by-step product workflows).
+Liveboard is a local, Paper-style infinite canvas of your **real running app**, **HTML mockups & interactive prototypes**, organized into **Pages** (static screens, mockups & states) and **Storyboards** (step-by-step product workflows).
 
 ## Core rules
 1. **Start by checking state:** Call \`liveboard_get_board\` (omit \`boardId\` to inspect the board the user is viewing) and \`liveboard_get_user_focus\` to see which Page, Storyboard, or Screen they are currently looking at.
 2. **Check for pending requests:** \`liveboard_get_board\` includes \`pendingStoryboards\` — workflows the human clicked **+ New storyboard** to request right from the UI. Pick those up when asked!
-3. **Never steal focus:** Every capture, upload, or reply streams live to the open browser over SSE without switching the human's active Page.
+3. **Never steal focus:** Every capture, HTML mockup, state variant, upload, or reply streams live to the open browser over SSE without switching the human's active Page.
 4. **Separate Pages vs Storyboards cleanly:**
-   - Use **Pages** (\`action: "create_page"\`) for inventory maps: marketing pages, logged-in screens, mobile layouts, dark vs light comparisons.
+   - Use **Pages** (\`action: "create_page"\`) for inventory maps, HTML design concepts, marketing pages, logged-in screens, mobile layouts, dark vs light comparisons.
    - Use **Storyboards** (\`action: "create_storyboard"\`) for end-to-end user journeys: onboarding, inviting a teammate, checkout with declined card, permission flows.
    - Call \`liveboard_get_guide("storyboard")\` before building a storyboard, and \`liveboard_get_guide("annotations")\` before reviewing human comment bubbles.
-5. **Refresh in place:** After editing app code, call \`liveboard_capture_screen({ recaptureScreenId })\` instead of creating duplicate screens — this pulses a live "Refreshing…" indicator on the user's canvas and preserves every comment bubble.
-6. **Verify visually when it matters:** Call \`liveboard_get_screen_image\` after important captures to confirm nothing clipped, broke, or rendered an auth/error page by mistake.
-7. **Speak in human titles, never raw IDs:** Never print raw \`brd_*\`, \`pag_*\`, \`sec_*\`, \`scr_*\`, or \`ann_*\` IDs in replies to the user — always refer to boards, Pages, Storyboards, and screens by name.`,
+5. **HTML mockups & interactive prototypes:** Call \`liveboard_write_html\` whenever exploring UI concepts, redesigns, or interactive prototypes before (or alongside) live app code. Liveboard automatically renders a crisp 2× snapshot for 60 fps canvas pan/zoom AND serves the live sandboxed interactive HTML inside Focus mode.
+6. **Attach next-state action buttons instead of building spaghetti graphs:** Whenever a screen (PNG or HTML) has interactive sub-states — modals, dropdowns, validation errors, empty states, loading states, or alternate views — attach them with \`liveboard_add_screen_state\` instead of dumping 10 duplicate screens onto the canvas. Liveboard shows them as a clean vertically stacked column of action buttons right on the screen when zoomed close and pinned beside it in Focus mode.
+7. **Refresh in place:** After editing app code, call \`liveboard_capture_screen({ recaptureScreenId })\` instead of creating duplicate screens — this pulses a live "Refreshing…" indicator on the user's canvas and preserves every comment bubble.
+8. **Verify visually when it matters:** Call \`liveboard_get_screen_image\` after important captures or HTML mockups to confirm nothing clipped, broke, or rendered an auth/error page by mistake.
+9. **Speak in human titles, never raw IDs:** Never print raw \`brd_*\`, \`pag_*\`, \`sec_*\`, \`scr_*\`, or \`ann_*\` IDs in replies to the user — always refer to boards, Pages, Storyboards, and screens by name.`,
 
   storyboard: `# Liveboard — Building Great Storyboards
 

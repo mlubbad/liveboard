@@ -433,6 +433,139 @@ export async function startLiveboardServer(
       });
       return { seq: store.currentSeq(), screen };
     },
+    async writeHtmlScreen(boardId, input) {
+      const sectionId =
+        input.sectionId?.trim()
+          ? input.sectionId.trim()
+          : input.sectionTitle?.trim()
+            ? store.findOrCreateSectionByTitle(boardId, input.sectionTitle, {
+                pageId: input.pageId,
+                pageTitle: input.pageTitle,
+              }).id
+            : store.ensureDefaultSection(boardId, "Mockups", {
+                pageId: input.pageId,
+                pageTitle: input.pageTitle,
+              }).id;
+      const width = Math.max(200, Math.min(3840, Math.round(input.width ?? 1280)));
+      const height = Math.max(160, Math.min(3840, Math.round(input.height ?? 800)));
+      const htmlHash = store.putHtmlAsset(input.html);
+      const execute = async () => {
+        const rendered = await capture.captureHtml({
+          html: input.html,
+          width,
+          height,
+          colorScheme: input.theme ?? "light",
+        });
+        const pngHash = store.putAsset(rendered.buffer, "png");
+        return store.upsertScreen({
+          id: input.id,
+          boardId,
+          sectionId,
+          title: input.title.trim() || rendered.pageTitle || "HTML Mockup",
+          stateLabel: input.stateLabel ?? null,
+          persona: input.persona ?? null,
+          theme: input.theme ?? null,
+          note: input.note ?? null,
+          beat: input.beat ?? null,
+          image: {
+            hash: pngHash,
+            naturalWidth: rendered.naturalWidth,
+            naturalHeight: rendered.naturalHeight,
+            width: rendered.width,
+            height: rendered.height,
+            contentType: "image/png",
+          },
+          html: {
+            hash: htmlHash,
+            width: rendered.width,
+            height: rendered.height,
+            interactive: input.interactive !== false,
+          },
+          captureSpec: null,
+        });
+      };
+      const screen = input.id
+        ? await withScreenActivity(input.id, boardId, "Rendering HTML…", execute)
+        : await execute();
+      return { seq: store.currentSeq(), screen };
+    },
+    async addScreenState(screenId, input) {
+      const base = store.getScreen(screenId);
+      if (!base) throw new Error(`Screen "${screenId}" not found.`);
+      let image = null;
+      let htmlMeta = null;
+      let captureSpec = null;
+
+      if (input.html && input.html.trim() !== "") {
+        const width = Math.max(200, Math.min(3840, Math.round(input.width ?? base.image.width)));
+        const height = Math.max(160, Math.min(3840, Math.round(input.height ?? base.image.height)));
+        const htmlHash = store.putHtmlAsset(input.html);
+        const rendered = await withScreenActivity(base.id, base.boardId, `Rendering "${input.label}"…`, () =>
+          capture.captureHtml({
+            html: input.html!,
+            width,
+            height,
+            colorScheme: input.theme ?? base.theme ?? "light",
+          }),
+        );
+        const pngHash = store.putAsset(rendered.buffer, "png");
+        image = {
+          hash: pngHash,
+          naturalWidth: rendered.naturalWidth,
+          naturalHeight: rendered.naturalHeight,
+          width: rendered.width,
+          height: rendered.height,
+          contentType: "image/png" as const,
+        };
+        htmlMeta = {
+          hash: htmlHash,
+          width: rendered.width,
+          height: rendered.height,
+          interactive: input.interactive !== false,
+        };
+      } else if (input.capture) {
+        const rendered = await withScreenActivity(base.id, base.boardId, `Capturing "${input.label}"…`, () =>
+          capture.capture(input.capture!),
+        );
+        const pngHash = store.putAsset(rendered.buffer, "png");
+        image = {
+          hash: pngHash,
+          naturalWidth: rendered.naturalWidth,
+          naturalHeight: rendered.naturalHeight,
+          width: rendered.width,
+          height: rendered.height,
+          contentType: "image/png" as const,
+        };
+        captureSpec = input.capture;
+      } else if (input.imageBuffer && input.imageBuffer.length > 0) {
+        const dims = readPngDimensions(input.imageBuffer);
+        const scale = input.scale && input.scale > 0 ? input.scale : 2;
+        const naturalWidth = dims?.width ?? base.image.naturalWidth;
+        const naturalHeight = dims?.height ?? base.image.naturalHeight;
+        const pngHash = store.putAsset(input.imageBuffer, "png");
+        image = {
+          hash: pngHash,
+          naturalWidth,
+          naturalHeight,
+          width: Math.round(naturalWidth / scale),
+          height: Math.round(naturalHeight / scale),
+          contentType: "image/png" as const,
+        };
+      } else if (!input.targetScreenId) {
+        throw new Error("Provide 'html', 'capture'/'url', 'imageBuffer', or 'targetScreenId' for a screen state.");
+      }
+
+      const screen = store.upsertScreenState(screenId, {
+        id: input.id,
+        label: input.label,
+        description: input.description ?? null,
+        image,
+        html: htmlMeta,
+        targetScreenId: input.targetScreenId ?? null,
+        captureSpec,
+      });
+      return { seq: store.currentSeq(), screen };
+    },
     async replyAnnotation(annotationId, input) {
       const annotation = store.replyAnnotation(annotationId, input);
       return { seq: store.currentSeq(), annotation };
@@ -592,6 +725,24 @@ export async function startLiveboardServer(
       req.on("close", () => {
         sseClients.delete(res);
       });
+      return;
+    }
+
+    // Immutable hashed HTML prototype serving (sandboxed iframe source)
+    const htmlAssetMatch = /^\/api\/liveboard\/assets\/([a-f0-9]{64})\.html$/u.exec(pathname);
+    if (method === "GET" && htmlAssetMatch) {
+      const html = store.readHtmlAsset(htmlAssetMatch[1]!);
+      if (html === null) {
+        sendError(res, 404, "HTML asset not found.");
+        return;
+      }
+      const buf = Buffer.from(html, "utf8");
+      res.writeHead(200, {
+        "content-type": "text/html; charset=utf-8",
+        "content-length": buf.length,
+        "cache-control": "public, max-age=31536000, immutable",
+      });
+      res.end(buf);
       return;
     }
 
@@ -818,6 +969,91 @@ export async function startLiveboardServer(
         branchLabel: typeof body.branchLabel === "string" ? body.branchLabel : null,
       });
       sendJson(res, 201, resBeat);
+      return;
+    }
+
+    // Create or update an HTML mockup / interactive prototype (saves HTML + renders 2x PNG snapshot)
+    const htmlScreenMatch = /^\/api\/liveboard\/boards\/([^/]+)\/screens\/html$/u.exec(pathname);
+    if (htmlScreenMatch && method === "POST") {
+      const boardId = decodeURIComponent(htmlScreenMatch[1]!);
+      const body = await readJsonBody(req);
+      if (typeof body.html !== "string" || body.html.trim() === "") {
+        throw new HttpError(400, "Field 'html' is required.");
+      }
+      const resHtml = await mcpBackend.writeHtmlScreen(boardId, {
+        id: typeof body.id === "string" ? body.id : undefined,
+        pageId: typeof body.pageId === "string" ? body.pageId : undefined,
+        pageTitle: typeof body.pageTitle === "string" ? body.pageTitle : undefined,
+        sectionId: typeof body.sectionId === "string" ? body.sectionId : undefined,
+        sectionTitle: typeof body.sectionTitle === "string" ? body.sectionTitle : undefined,
+        title: typeof body.title === "string" ? body.title : "HTML Mockup",
+        html: body.html,
+        width: typeof body.width === "number" ? body.width : undefined,
+        height: typeof body.height === "number" ? body.height : undefined,
+        interactive: body.interactive !== false,
+        stateLabel: typeof body.stateLabel === "string" ? body.stateLabel : undefined,
+        persona: typeof body.persona === "string" ? body.persona : undefined,
+        theme: body.theme === "light" || body.theme === "dark" ? (body.theme as ThemeMode) : undefined,
+        note: typeof body.note === "string" ? body.note : undefined,
+        beat: parseBeatMeta(body.beat),
+      });
+      sendJson(res, 201, resHtml);
+      return;
+    }
+
+    // Attach or delete a named next-state action button on any screen (PNG or HTML)
+    const screenStatesMatch = /^\/api\/liveboard\/screens\/([^/]+)\/states$/u.exec(pathname);
+    if (screenStatesMatch && method === "POST") {
+      const screenId = decodeURIComponent(screenStatesMatch[1]!);
+      const body = await readJsonBody(req);
+      if (typeof body.label !== "string" || body.label.trim() === "") {
+        throw new HttpError(400, "Field 'label' is required for a screen state.");
+      }
+      const imageBuffer =
+        typeof body.imageBase64 === "string" && body.imageBase64.trim()
+          ? Buffer.from(body.imageBase64.replace(/^data:image\/[a-z]+;base64,/iu, ""), "base64")
+          : undefined;
+      const captureSpec =
+        body.capture && typeof body.capture === "object"
+          ? (body.capture as CaptureSpec)
+          : typeof body.url === "string" && /^https?:\/\//u.test(body.url)
+            ? ({
+                url: body.url,
+                viewport:
+                  typeof body.width === "number" && typeof body.height === "number"
+                    ? { width: body.width, height: body.height }
+                    : undefined,
+                colorScheme:
+                  body.theme === "light" || body.theme === "dark"
+                    ? (body.theme as ThemeMode)
+                    : undefined,
+                steps: Array.isArray(body.steps) ? (body.steps as CaptureSpec["steps"]) : undefined,
+              } satisfies CaptureSpec)
+            : undefined;
+      const resState = await mcpBackend.addScreenState(screenId, {
+        id: typeof body.id === "string" ? body.id : undefined,
+        label: body.label.trim(),
+        description: typeof body.description === "string" ? body.description : null,
+        html: typeof body.html === "string" ? body.html : undefined,
+        width: typeof body.width === "number" ? body.width : undefined,
+        height: typeof body.height === "number" ? body.height : undefined,
+        interactive: body.interactive !== false,
+        theme: body.theme === "light" || body.theme === "dark" ? (body.theme as ThemeMode) : undefined,
+        capture: captureSpec,
+        imageBuffer,
+        scale: typeof body.scale === "number" ? body.scale : undefined,
+        targetScreenId: typeof body.targetScreenId === "string" ? body.targetScreenId : undefined,
+      });
+      sendJson(res, 201, resState);
+      return;
+    }
+
+    const deleteScreenStateMatch = /^\/api\/liveboard\/screens\/([^/]+)\/states\/([^/]+)$/u.exec(pathname);
+    if (deleteScreenStateMatch && method === "DELETE") {
+      const screenId = decodeURIComponent(deleteScreenStateMatch[1]!);
+      const stateId = decodeURIComponent(deleteScreenStateMatch[2]!);
+      const screen = store.deleteScreenState(screenId, stateId);
+      sendJson(res, 200, { seq: store.currentSeq(), screen });
       return;
     }
 

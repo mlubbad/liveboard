@@ -162,6 +162,9 @@ export function LiveboardSurface({
   const [connectedAgents, setConnectedAgents] = useState<readonly AgentHarnessId[]>([]);
   const [activeBeatIndex, setActiveBeatIndex] = useState(0);
   const [copiedStoryboardId, setCopiedStoryboardId] = useState<string | null>(null);
+  const [activeStateByScreen, setActiveStateByScreen] = useState<
+    Readonly<Record<string, string | null>>
+  >({});
 
   const canvasHandleRef = useRef<CanvasHandle | null>(null);
   const zoomReadoutRef = useRef<HTMLSpanElement | null>(null);
@@ -230,6 +233,7 @@ export function LiveboardSurface({
       setActivePageId(null);
       setViewMode({ kind: "canvas" });
       setRestoredCamera(null);
+      setActiveStateByScreen({});
     }
   }, [boardId]);
 
@@ -428,6 +432,7 @@ export function LiveboardSurface({
       setViewMode({ kind: "canvas" });
       setSelectedScreenId(null);
       setRestoredCamera(null);
+      setActiveStateByScreen({});
       onSelectBoard?.(nextId);
     },
     [onSelectBoard],
@@ -584,6 +589,25 @@ export function LiveboardSurface({
       prev.kind === "focus" ? { ...prev, screenId } : { kind: "focus", screenId, returnCamera: { x: 0, y: 0, zoom: 1 } },
     );
   }, []);
+
+  const handleSelectScreenState = useCallback(
+    (screenId: string, stateId: string | null, targetScreenId?: string | null) => {
+      if (targetScreenId) {
+        if (viewMode.kind === "focus") {
+          handleStepFocus(targetScreenId);
+        } else {
+          setSelectedScreenId(targetScreenId);
+          canvasHandleRef.current?.jumpToScreen(targetScreenId);
+        }
+        return;
+      }
+      setActiveStateByScreen((prev) => ({
+        ...prev,
+        [screenId]: stateId,
+      }));
+    },
+    [handleStepFocus, viewMode.kind],
+  );
 
   const focusedScreen =
     viewMode.kind === "focus"
@@ -878,6 +902,7 @@ export function LiveboardSurface({
                   layout={layout}
                   annotationsByScreen={annotationsByScreen}
                   activityByScreen={activityByScreen}
+                  activeStateByScreen={activeStateByScreen}
                   activeTool={activeTool}
                   drawColor={drawColor}
                   showResolved={showResolved}
@@ -888,6 +913,7 @@ export function LiveboardSurface({
                   handleRef={canvasHandleRef}
                   onSelectScreen={setSelectedScreenId}
                   onFocusScreen={handleFocusScreen}
+                  onSelectScreenState={handleSelectScreenState}
                 />
 
                 {orderedScreens.length === 0 && (
@@ -979,6 +1005,7 @@ export function LiveboardSurface({
               <FocusView
                 screen={focusedScreen}
                 screens={orderedScreens}
+                activeStateId={activeStateByScreen[focusedScreen.id] ?? null}
                 annotations={annotationsByScreen.get(focusedScreen.id) ?? []}
                 activity={activityByScreen.get(focusedScreen.id) ?? null}
                 activeTool={activeTool}
@@ -987,6 +1014,9 @@ export function LiveboardSurface({
                 host={host}
                 onExit={handleExitFocus}
                 onStepScreen={handleStepFocus}
+                onSelectState={(stateId, targetScreenId) =>
+                  handleSelectScreenState(focusedScreen.id, stateId, targetScreenId)
+                }
                 onResetTool={handleResetTool}
               />
               {host.createAnnotation && (

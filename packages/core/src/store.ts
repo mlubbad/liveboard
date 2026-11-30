@@ -30,7 +30,9 @@ import {
   type Point,
   type Screen,
   type ScreenAnnotation,
+  type ScreenHtml,
   type ScreenImage,
+  type ScreenStateVariant,
   type Section,
   type StoryboardBeatMeta,
   type ThemeMode,
@@ -107,6 +109,8 @@ export interface UpsertScreenInput {
   readonly beat?: StoryboardBeatMeta | null;
   readonly position?: Point | null;
   readonly image: ScreenImage;
+  readonly html?: ScreenHtml | null;
+  readonly states?: readonly ScreenStateVariant[];
   readonly captureSpec?: CaptureSpec | null;
   readonly capturedAt?: string;
 }
@@ -234,6 +238,23 @@ export class LiveboardStore {
       writeFileSync(target, buffer);
     }
     return hash;
+  }
+
+  putHtmlAsset(html: string): string {
+    const buf = Buffer.from(html, "utf8");
+    const hash = createHash("sha256").update(buf).digest("hex");
+    const target = join(this.assetsDir, `${hash}.html`);
+    if (!existsSync(target)) {
+      writeFileSync(target, buf);
+    }
+    return hash;
+  }
+
+  readHtmlAsset(hash: string): string | null {
+    if (!/^[a-f0-9]{64}$/u.test(hash)) return null;
+    const path = join(this.assetsDir, `${hash}.html`);
+    if (!existsSync(path)) return null;
+    return readFileSync(path, "utf8");
   }
 
   assetPath(hash: string, extension: "png" | "webp" | "jpg" = "png"): string {
@@ -718,6 +739,8 @@ export class LiveboardStore {
       beat: input.beat ?? existing?.beat ?? null,
       position: input.position ?? null,
       image: input.image,
+      html: input.html !== undefined ? input.html : existing?.html ?? null,
+      states: input.states !== undefined ? [...input.states] : existing?.states ?? [],
       captureSpec: input.captureSpec ?? null,
       capturedAt: input.capturedAt ?? now,
       createdAt: existing ? existing.createdAt : now,
@@ -801,6 +824,67 @@ export class LiveboardStore {
   getScreen(screenId: string): Screen | null {
     const found = this.screens.get(screenId);
     return found && found.deletedAt === null ? found : null;
+  }
+
+  upsertScreenState(
+    screenId: string,
+    input: {
+      readonly id?: string;
+      readonly label: string;
+      readonly description?: string | null;
+      readonly image?: ScreenImage | null;
+      readonly html?: ScreenHtml | null;
+      readonly targetScreenId?: string | null;
+      readonly captureSpec?: CaptureSpec | null;
+    },
+  ): Screen {
+    const current = this.screens.get(screenId);
+    if (!current || current.deletedAt !== null) {
+      throw new Error(`Screen "${screenId}" not found.`);
+    }
+    const label = input.label.trim();
+    if (!label) throw new Error("State label is required.");
+    const now = new Date().toISOString();
+    const existingList = [...(current.states ?? [])];
+    const stateId = input.id?.trim() || makeId("stt");
+    const prevIdx = existingList.findIndex(
+      (s) => s.id === stateId || s.label.toLowerCase() === label.toLowerCase(),
+    );
+    const variant: ScreenStateVariant = {
+      id: prevIdx >= 0 ? existingList[prevIdx]!.id : stateId,
+      label,
+      description: input.description ?? null,
+      image: input.image ?? null,
+      html: input.html ?? null,
+      targetScreenId: input.targetScreenId ?? null,
+      captureSpec: input.captureSpec ?? null,
+      createdAt: prevIdx >= 0 ? existingList[prevIdx]!.createdAt : now,
+    };
+    if (prevIdx >= 0) existingList[prevIdx] = variant;
+    else existingList.push(variant);
+
+    const updated: Screen = {
+      ...current,
+      states: existingList,
+      updatedAt: now,
+    };
+    this.append({ kind: "screen", record: updated });
+    return updated;
+  }
+
+  deleteScreenState(screenId: string, stateId: string): Screen {
+    const current = this.screens.get(screenId);
+    if (!current || current.deletedAt !== null) {
+      throw new Error(`Screen "${screenId}" not found.`);
+    }
+    const now = new Date().toISOString();
+    const updated: Screen = {
+      ...current,
+      states: (current.states ?? []).filter((s) => s.id !== stateId),
+      updatedAt: now,
+    };
+    this.append({ kind: "screen", record: updated });
+    return updated;
   }
 
   // -------------------------------------------------------------------------

@@ -2,8 +2,20 @@
 // zero-rerender CameraController, keyboard stepping (←/→), Esc to return to canvas,
 // and direct "Open live" action.
 
-import { memo, useCallback, useEffect, useRef } from "react";
-import { ArrowLeft, ChevronLeft, ChevronRight, ExternalLink, Maximize, Minus, Plus, RefreshCw } from "lucide-react";
+import { memo, useCallback, useEffect, useRef, useState } from "react";
+import {
+  ArrowLeft,
+  ArrowUpRight,
+  ChevronLeft,
+  ChevronRight,
+  Code2,
+  ExternalLink,
+  Image as ImageIcon,
+  Maximize,
+  Minus,
+  Plus,
+  RefreshCw,
+} from "lucide-react";
 import {
   focusCamera,
   type ActiveTool,
@@ -11,6 +23,7 @@ import {
   type Screen,
   type ScreenActivity,
   type ScreenAnnotation,
+  type ScreenStateVariant,
 } from "@liveboard/core";
 import { AnnotationOverlay } from "./AnnotationOverlay";
 import { CameraController } from "./CameraController";
@@ -26,9 +39,12 @@ type FocusGesture =
       readonly startCamY: number;
     };
 
+const EMPTY_STATES: readonly ScreenStateVariant[] = [];
+
 export const FocusView = memo(function FocusView({
   screen,
   screens,
+  activeStateId,
   annotations,
   activity,
   activeTool,
@@ -37,10 +53,12 @@ export const FocusView = memo(function FocusView({
   host,
   onExit,
   onStepScreen,
+  onSelectState,
   onResetTool,
 }: {
   screen: Screen;
   screens: readonly Screen[];
+  activeStateId: string | null;
   annotations: readonly ScreenAnnotation[];
   activity: ScreenActivity | null;
   activeTool: ActiveTool;
@@ -49,6 +67,7 @@ export const FocusView = memo(function FocusView({
   host: LiveboardHost;
   onExit: () => void;
   onStepScreen: (screenId: string) => void;
+  onSelectState: (stateId: string | null, targetScreenId?: string | null) => void;
   onResetTool: () => void;
 }) {
   const stageRef = useRef<HTMLDivElement>(null);
@@ -60,6 +79,22 @@ export const FocusView = memo(function FocusView({
   if (!controllerRef.current) {
     controllerRef.current = new CameraController({ x: 0, y: 0, zoom: 1 });
   }
+
+  const states = screen.states ?? EMPTY_STATES;
+  const activeVariant = activeStateId ? states.find((s) => s.id === activeStateId) ?? null : null;
+  const activeHtml = activeVariant?.html ?? screen.html ?? null;
+  const activeImage = activeVariant?.image ?? screen.image;
+  const canRenderHtml = Boolean(activeHtml && host.htmlUrl);
+  const [viewModeHtml, setViewModeHtml] = useState<boolean>(
+    Boolean(activeHtml && activeHtml.interactive !== false),
+  );
+
+  useEffect(() => {
+    setViewModeHtml(Boolean(activeHtml && activeHtml.interactive !== false));
+  }, [screen.id, activeHtml?.hash, activeHtml?.interactive]);
+
+  const frameWidth = canRenderHtml && viewModeHtml && activeHtml ? activeHtml.width : activeImage.width;
+  const frameHeight = canRenderHtml && viewModeHtml && activeHtml ? activeHtml.height : activeImage.height;
 
   const index = screens.findIndex((s) => s.id === screen.id);
   const prevScreen = index > 0 ? screens[index - 1] : null;
@@ -76,9 +111,13 @@ export const FocusView = memo(function FocusView({
   const fitScreen = useCallback(
     (animate = false) => {
       const ctrl = controllerRef.current!;
+      const vp = viewportSize();
+      // Reserve clean breathing room on the right when a per-screen state rail is visible.
+      const usableVp =
+        states.length > 0 ? { width: Math.max(480, vp.width - 248), height: vp.height } : vp;
       const target = focusCamera(
-        { width: screen.image.width, height: screen.image.height },
-        viewportSize(),
+        { width: frameWidth, height: frameHeight },
+        usableVp,
         48,
       );
       if (animate) {
@@ -89,7 +128,7 @@ export const FocusView = memo(function FocusView({
         ctrl.applyNow();
       }
     },
-    [screen.image.height, screen.image.width, viewportSize],
+    [frameHeight, frameWidth, states.length, viewportSize],
   );
 
   useEffect(() => {
@@ -151,7 +190,7 @@ export const FocusView = memo(function FocusView({
   const handlePointerDown = useCallback((event: React.PointerEvent<HTMLDivElement>) => {
     if (event.button !== 0 && event.button !== 1) return;
     const onInteractive = (event.target as HTMLElement | null)?.closest(
-      "[data-bubble-marker], [data-bubble-card], [data-bubble-composer], button, input, textarea, a",
+      "[data-bubble-marker], [data-bubble-card], [data-bubble-composer], [data-focus-state-rail], iframe, button, input, textarea, a",
     );
     if (event.button === 0 && onInteractive) return;
     event.preventDefault();
@@ -207,17 +246,26 @@ export const FocusView = memo(function FocusView({
 
           <div className="lb-focus-meta">
             <h1 className="lb-focus-title">{screen.title}</h1>
+            {activeHtml && (
+              <span className="lb-html-badge" data-focus-html-badge="">
+                HTML
+              </span>
+            )}
             {activity && (
               <span className="lb-working-pill" data-screen-working={screen.id}>
                 <span className="lb-working-dot" aria-hidden="true" />
                 <span>{activity.label}</span>
               </span>
             )}
-            {screen.stateLabel && <span className="lb-artboard-pill">{screen.stateLabel}</span>}
+            {(activeVariant?.label || screen.stateLabel) && (
+              <span className="lb-artboard-pill" data-focus-active-state="">
+                {activeVariant?.label ?? screen.stateLabel}
+              </span>
+            )}
             {screen.persona && <span className="lb-meta-chip">{screen.persona}</span>}
             {screen.route && <span className="lb-meta-mono">{screen.route}</span>}
             <span className="lb-meta-mono">
-              {screen.image.width}×{screen.image.height}
+              {frameWidth}×{frameHeight}
             </span>
             {screen.commit && (
               <span className="lb-meta-mono" title={`Commit ${screen.commit}`}>
@@ -228,6 +276,28 @@ export const FocusView = memo(function FocusView({
         </div>
 
         <div className="lb-focus-right">
+          {canRenderHtml && (
+            <div className="lb-segmented" data-focus-html-toggle="" role="group" aria-label="Render mode">
+              <button
+                type="button"
+                className={`lb-segmented-btn ${viewModeHtml ? "lb-segmented-btn-active" : ""}`}
+                data-focus-view="html"
+                onClick={() => setViewModeHtml(true)}
+              >
+                <Code2 size={12} />
+                <span>Live HTML</span>
+              </button>
+              <button
+                type="button"
+                className={`lb-segmented-btn ${!viewModeHtml ? "lb-segmented-btn-active" : ""}`}
+                data-focus-view="snapshot"
+                onClick={() => setViewModeHtml(false)}
+              >
+                <ImageIcon size={12} />
+                <span>Snapshot</span>
+              </button>
+            </div>
+          )}
           <div className="lb-btn-group">
             <button
               type="button"
@@ -337,18 +407,30 @@ export const FocusView = memo(function FocusView({
         <div ref={worldRef} className="lb-world lb-focus-world">
           <div
             className="lb-focus-frame-wrap"
-            style={{ width: screen.image.width, height: screen.image.height }}
+            style={{ width: frameWidth, height: frameHeight }}
           >
             <div className="lb-focus-frame">
-              <img
-                src={host.assetUrl(screen.image.hash)}
-                alt={screen.title}
-                width={screen.image.width}
-                height={screen.image.height}
-                decoding="async"
-                draggable={false}
-                className="lb-artboard-img"
-              />
+              {canRenderHtml && viewModeHtml && activeHtml ? (
+                <iframe
+                  key={activeHtml.hash}
+                  src={host.htmlUrl!(activeHtml.hash)}
+                  title={activeVariant ? `${screen.title} — ${activeVariant.label}` : screen.title}
+                  sandbox="allow-scripts allow-forms"
+                  className="lb-focus-iframe"
+                  data-liveboard-html-frame={screen.id}
+                  style={{ pointerEvents: activeTool === "select" ? "auto" : "none" }}
+                />
+              ) : (
+                <img
+                  src={host.assetUrl(activeImage.hash)}
+                  alt={activeVariant ? `${screen.title} — ${activeVariant.label}` : screen.title}
+                  width={frameWidth}
+                  height={frameHeight}
+                  decoding="async"
+                  draggable={false}
+                  className="lb-artboard-img"
+                />
+              )}
             </div>
             <AnnotationOverlay
               screen={screen}
@@ -360,6 +442,55 @@ export const FocusView = memo(function FocusView({
             />
           </div>
         </div>
+
+        {states.length > 0 && (
+          <aside
+            className="lb-focus-state-rail"
+            data-focus-state-rail=""
+            aria-label="Screen states"
+            onPointerDown={(e) => e.stopPropagation()}
+          >
+            <div className="lb-state-rail-kicker">
+              <span>Next states</span>
+              <span>{states.length + 1}</span>
+            </div>
+            <button
+              type="button"
+              className={`lb-state-btn ${!activeVariant ? "lb-state-btn-active" : ""}`}
+              data-focus-state-btn="default"
+              onClick={() => onSelectState(null, null)}
+            >
+              <span className="lb-state-btn-dot" aria-hidden="true" />
+              <span className="lb-state-btn-text">
+                <span className="lb-state-btn-label">{screen.stateLabel || "Default"}</span>
+              </span>
+            </button>
+            {states.map((st) => {
+              const isActive = activeVariant?.id === st.id;
+              const isJump = Boolean(st.targetScreenId && !st.image && !st.html);
+              return (
+                <button
+                  key={st.id}
+                  type="button"
+                  className={`lb-state-btn ${isActive ? "lb-state-btn-active" : ""}`}
+                  data-focus-state-btn={st.id}
+                  title={st.description ?? st.label}
+                  onClick={() => onSelectState(isActive ? null : st.id, st.targetScreenId ?? null)}
+                >
+                  {isJump ? (
+                    <ArrowUpRight size={13} className="lb-state-btn-icon" aria-hidden="true" />
+                  ) : (
+                    <span className="lb-state-btn-dot" aria-hidden="true" />
+                  )}
+                  <span className="lb-state-btn-text">
+                    <span className="lb-state-btn-label">{st.label}</span>
+                    {st.description && <span className="lb-state-btn-desc">{st.description}</span>}
+                  </span>
+                </button>
+              );
+            })}
+          </aside>
+        )}
       </div>
 
       {screen.note && (

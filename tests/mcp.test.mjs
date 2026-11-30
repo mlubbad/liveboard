@@ -221,6 +221,60 @@ try {
   assert.equal(uploaded.isError, undefined);
   assert.equal(uploaded.structuredContent.screen.title, "iOS Snapshot");
 
+  // Write an HTML prototype screen + attach clickable next-state action buttons (inline HTML + jump link)
+  const htmlRes = await modernClient.callTool({
+    name: LIVEBOARD_MCP_TOOLS.WRITE_HTML,
+    arguments: {
+      boardId,
+      pageId: pg2.id,
+      sectionTitle: "Prototypes",
+      title: "Share Flow Mockup",
+      stateLabel: "Default",
+      width: 960,
+      height: 640,
+      html: `<!doctype html><html><body style="margin:0;padding:32px;font-family:sans-serif"><h1>Share Flow</h1><button id="go">Share</button></body></html>`,
+    },
+  });
+  assert.equal(htmlRes.isError, undefined);
+  const htmlScreenId = htmlRes.structuredContent.screen.id;
+  assert.equal(htmlRes.structuredContent.screen.isHtml, true);
+
+  const stateRes = await modernClient.callTool({
+    name: LIVEBOARD_MCP_TOOLS.ADD_SCREEN_STATE,
+    arguments: {
+      screenId: htmlScreenId,
+      label: "Click Share",
+      description: "Opens share dialog",
+      html: `<!doctype html><html><body style="margin:0;padding:32px;font-family:sans-serif;background:#111;color:#fff"><h2>Share dialog open</h2></body></html>`,
+    },
+  });
+  assert.equal(stateRes.isError, undefined);
+  assert.equal(stateRes.structuredContent.screen.states.length, 1);
+
+  const jumpStateRes = await modernClient.callTool({
+    name: LIVEBOARD_MCP_TOOLS.ADD_SCREEN_STATE,
+    arguments: {
+      screenId: htmlScreenId,
+      label: "Jump to Landing",
+      targetScreenId: screenId,
+    },
+  });
+  assert.equal(jumpStateRes.isError, undefined);
+  assert.equal(jumpStateRes.structuredContent.screen.states.length, 2);
+
+  // Confirm liveboard_get_board reports isHtml and states on the HTML screen
+  const boardSummaryRes = await modernClient.callTool({
+    name: LIVEBOARD_MCP_TOOLS.GET_BOARD,
+    arguments: { boardId, pageId: pg2.id },
+  });
+  const protoEntry = boardSummaryRes.structuredContent.sections
+    .flatMap((s) => s.screens)
+    .find((s) => s.id === htmlScreenId);
+  assert.equal(protoEntry.isHtml, true);
+  assert.equal(protoEntry.states.length, 2);
+  assert.equal(protoEntry.states[0].label, "Click Share");
+  assert.equal(protoEntry.states[1].targetScreenId, screenId);
+
   // View full screen image
   const imgRes = await modernClient.callTool({
     name: LIVEBOARD_MCP_TOOLS.GET_SCREEN_IMAGE,
@@ -236,7 +290,7 @@ try {
   assert.equal(missing.isError, true);
 
   await modernClient.close();
-  console.log("PASS 1/5: Modern 2026-07-28 MCP client over HTTP (/mcp) exercised all 9 tools cleanly");
+  console.log("PASS 1/5: Modern 2026-07-28 MCP client over HTTP (/mcp) exercised all 12 tools cleanly");
 
   // -------------------------------------------------------------------------
   // 2. Raw 2026-07-28 wire checks + DNS-rebinding Host/Origin guards

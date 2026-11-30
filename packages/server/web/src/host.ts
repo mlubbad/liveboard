@@ -83,6 +83,10 @@ export function createStandaloneHost(baseUrl = ""): LiveboardHost {
       return `${prefix}/api/liveboard/assets/${hash}.png`;
     },
 
+    htmlUrl(hash: string): string {
+      return `${prefix}/api/liveboard/assets/${hash}.html`;
+    },
+
     openExternalUrl(url: string): void {
       window.open(url, "_blank", "noopener,noreferrer");
     },

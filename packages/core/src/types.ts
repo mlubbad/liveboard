@@ -230,6 +230,32 @@ export interface ScreenImage {
   readonly contentType: "image/png" | "image/webp" | "image/jpeg";
 }
 
+/** Content-addressed HTML mockup or interactive prototype attached to a screen. */
+export interface ScreenHtml {
+  /** Content-addressed SHA-256 hex digest (stored at assets/<hash>.html). */
+  readonly hash: string;
+  readonly width: number;
+  readonly height: number;
+  /** When true, Focus mode defaults to live interactive iframe mode. */
+  readonly interactive: boolean;
+}
+
+/** Named interactive next-state attached directly to a screen (no cyclic graph clutter). */
+export interface ScreenStateVariant {
+  readonly id: string;
+  /** Short action button label, e.g. "Click Share", "Card declined", "Empty state". */
+  readonly label: string;
+  readonly description?: string | null;
+  /** Inline swapped image for this state (when null/omitted, uses targetScreenId). */
+  readonly image?: ScreenImage | null;
+  /** Optional interactive HTML document for this state. */
+  readonly html?: ScreenHtml | null;
+  /** Optional link to transition to another existing screen ID on the board. */
+  readonly targetScreenId?: string | null;
+  readonly captureSpec?: CaptureSpec | null;
+  readonly createdAt: string;
+}
+
 export interface Screen {
   readonly id: string;
   readonly boardId: string;
@@ -250,6 +276,10 @@ export interface Screen {
   /** Optional explicit world position; when null, the Paper-style layout engine places it. */
   readonly position: Point | null;
   readonly image: ScreenImage;
+  /** Optional live HTML mockup or interactive prototype (rendered in Focus mode, with 2x PNG snapshot on Canvas). */
+  readonly html?: ScreenHtml | null;
+  /** Optional vertically stacked next-state action buttons attached to this screen. */
+  readonly states?: readonly ScreenStateVariant[];
   /** Stored capture recipe so any screen can be recaptured deterministically later. */
   readonly captureSpec: CaptureSpec | null;
   readonly capturedAt: string;

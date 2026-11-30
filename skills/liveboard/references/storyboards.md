@@ -46,9 +46,10 @@ Whenever meaningful automated work happens between screens (sending an email, mi
 
 Liveboard renders system beats as dashed cards vertically centered in the strip so human UI moments and automated work never blur together.
 
-### Branches
+### Branches & per-screen next states
 
-Put alternate or error paths in a second `sectionTitle` on the same Storyboard (for example `"Branch · Expired link"` or `"Branch · Card declined"`), optionally tagging beats with `branchLabel`.
+- For major divergent workflow paths, put them in a second `sectionTitle` on the same Storyboard (for example `"Branch · Expired link"` or `"Branch · Card declined"`), optionally tagging beats with `branchLabel`.
+- For local interactive sub-states on a single beat (open dropdown, validation error, confirmation modal, empty state), attach them directly to that beat with `liveboard_add_screen_state` instead of duplicating the beat — Liveboard shows a clean vertical stack of action buttons right on the screen when zoomed close and in Focus mode.
 
 ## 3. Gotchas to avoid
 

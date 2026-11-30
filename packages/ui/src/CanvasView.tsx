@@ -2,7 +2,7 @@
 // (80 px Paper gaps), driven by CameraController with ZERO React re-renders during pan/zoom.
 
 import { memo, useCallback, useEffect, useRef } from "react";
-import { ExternalLink, Maximize2, RefreshCw } from "lucide-react";
+import { ArrowUpRight, ExternalLink, Maximize2, RefreshCw } from "lucide-react";
 import {
   fitCamera,
   type ActiveTool,
@@ -13,6 +13,7 @@ import {
   type ScreenActivity,
   type ScreenAnnotation,
   type ScreenLayout,
+  type ScreenStateVariant,
   type SectionLayout,
 } from "@liveboard/core";
 import { AnnotationOverlay } from "./AnnotationOverlay";
@@ -31,10 +32,12 @@ type CanvasGesture =
       readonly moved: boolean;
     };
 
+const EMPTY_STATES: readonly ScreenStateVariant[] = [];
+
 const ArtboardCard = memo(function ArtboardCard({
   item,
   beatNumber,
-  assetUrl,
+  activeStateId,
   annotations,
   activity,
   activeTool,
@@ -44,11 +47,12 @@ const ArtboardCard = memo(function ArtboardCard({
   selected,
   onSelect,
   onFocus,
+  onSelectState,
   onOpenExternal,
 }: {
   item: ScreenLayout;
   beatNumber?: number | null;
-  assetUrl: string;
+  activeStateId: string | null;
   annotations: readonly ScreenAnnotation[];
   activity: ScreenActivity | null;
   activeTool: ActiveTool;
@@ -58,10 +62,16 @@ const ArtboardCard = memo(function ArtboardCard({
   selected: boolean;
   onSelect: (screenId: string) => void;
   onFocus: (screenId: string) => void;
+  onSelectState: (screenId: string, stateId: string | null, targetScreenId?: string | null) => void;
   onOpenExternal?: (url: string) => void;
 }) {
   const { screen, rect } = item;
-  const metaBadge = screen.beat?.branchLabel ?? screen.stateLabel ?? screen.persona;
+  const states = screen.states ?? EMPTY_STATES;
+  const activeVariant = activeStateId ? states.find((s) => s.id === activeStateId) ?? null : null;
+  const displayHash = activeVariant?.image?.hash ?? screen.image.hash;
+  const assetUrl = displayHash ? host.assetUrl(displayHash) : "";
+  const isHtml = Boolean(activeVariant?.html ?? screen.html);
+  const metaBadge = activeVariant?.label ?? screen.beat?.branchLabel ?? screen.stateLabel ?? screen.persona;
   const compact = rect.width < 520;
   const isSystemBeat = screen.beat?.kind === "system" && !screen.image.hash;
   const stepLabel =
@@ -134,6 +144,11 @@ const ArtboardCard = memo(function ArtboardCard({
             </span>
           )}
           <span className="lb-artboard-title">{screen.title}</span>
+          {isHtml && (
+            <span className="lb-html-badge" data-html-badge={screen.id}>
+              HTML
+            </span>
+          )}
           {activity && (
             <span className="lb-working-pill" data-screen-working={screen.id}>
               <span className="lb-working-dot" aria-hidden="true" />
@@ -214,7 +229,7 @@ const ArtboardCard = memo(function ArtboardCard({
       >
         <img
           src={assetUrl}
-          alt={screen.title}
+          alt={activeVariant ? `${screen.title} — ${activeVariant.label}` : screen.title}
           width={rect.width}
           height={rect.height}
           decoding="async"
@@ -222,6 +237,53 @@ const ArtboardCard = memo(function ArtboardCard({
           className="lb-artboard-img"
         />
       </div>
+
+      {states.length > 0 && (
+        <div
+          className="lb-state-rail"
+          data-state-rail={screen.id}
+          data-has-active-state={activeVariant ? "1" : undefined}
+          onPointerDown={(e) => e.stopPropagation()}
+          onClick={(e) => e.stopPropagation()}
+        >
+          <div className="lb-state-rail-kicker">
+            <span>States</span>
+            <span>{states.length + 1}</span>
+          </div>
+          <button
+            type="button"
+            className={`lb-state-btn ${!activeVariant ? "lb-state-btn-active" : ""}`}
+            data-state-btn="default"
+            onClick={() => onSelectState(screen.id, null, null)}
+          >
+            <span className="lb-state-btn-dot" aria-hidden="true" />
+            <span className="lb-state-btn-label">{screen.stateLabel || "Default"}</span>
+          </button>
+          {states.map((st) => {
+            const isActive = activeVariant?.id === st.id;
+            const isJump = Boolean(st.targetScreenId && !st.image && !st.html);
+            return (
+              <button
+                key={st.id}
+                type="button"
+                className={`lb-state-btn ${isActive ? "lb-state-btn-active" : ""}`}
+                data-state-btn={st.id}
+                title={st.description ?? st.label}
+                onClick={() =>
+                  onSelectState(screen.id, isActive ? null : st.id, st.targetScreenId ?? null)
+                }
+              >
+                {isJump ? (
+                  <ArrowUpRight size={12} className="lb-state-btn-icon" aria-hidden="true" />
+                ) : (
+                  <span className="lb-state-btn-dot" aria-hidden="true" />
+                )}
+                <span className="lb-state-btn-label">{st.label}</span>
+              </button>
+            );
+          })}
+        </div>
+      )}
 
       <AnnotationOverlay
         screen={screen}
@@ -290,6 +352,7 @@ export const CanvasView = memo(function CanvasView({
   layout,
   annotationsByScreen,
   activityByScreen,
+  activeStateByScreen,
   activeTool,
   drawColor,
   showResolved,
@@ -300,10 +363,12 @@ export const CanvasView = memo(function CanvasView({
   handleRef,
   onSelectScreen,
   onFocusScreen,
+  onSelectScreenState,
 }: {
   layout: BoardLayout;
   annotationsByScreen: ReadonlyMap<string, readonly ScreenAnnotation[]>;
   activityByScreen: ReadonlyMap<string, ScreenActivity>;
+  activeStateByScreen: Readonly<Record<string, string | null>>;
   activeTool: ActiveTool;
   drawColor: string;
   showResolved: boolean;
@@ -314,6 +379,7 @@ export const CanvasView = memo(function CanvasView({
   handleRef: React.MutableRefObject<CanvasHandle | null>;
   onSelectScreen: (screenId: string | null) => void;
   onFocusScreen: (screenId: string, returnCamera: Camera) => void;
+  onSelectScreenState: (screenId: string, stateId: string | null, targetScreenId?: string | null) => void;
 }) {
   const renderCountRef = useRef(0);
   renderCountRef.current += 1;
@@ -490,7 +556,7 @@ export const CanvasView = memo(function CanvasView({
     const isMiddle = event.button === 1;
     const isPrimary = event.button === 0;
     const onInteractive = (event.target as HTMLElement | null)?.closest(
-      "[data-artboard-frame], [data-bubble-marker], [data-bubble-card], [data-anno-overlay], button",
+      "[data-artboard-frame], [data-bubble-marker], [data-bubble-card], [data-anno-overlay], [data-state-rail], button",
     );
 
     // Pan with middle mouse, Space+drag anywhere, or left-drag on canvas background.
@@ -628,7 +694,7 @@ export const CanvasView = memo(function CanvasView({
               key={item.screen.id}
               item={item}
               beatNumber={layout.isStoryboard ? idx + 1 : null}
-              assetUrl={item.screen.image.hash ? host.assetUrl(item.screen.image.hash) : ""}
+              activeStateId={activeStateByScreen[item.screen.id] ?? null}
               annotations={annotationsByScreen.get(item.screen.id) ?? EMPTY_ANNOTATIONS}
               activity={activityByScreen.get(item.screen.id) ?? null}
               activeTool={activeTool}
@@ -638,6 +704,7 @@ export const CanvasView = memo(function CanvasView({
               selected={selectedScreenId === item.screen.id}
               onSelect={onSelectScreen}
               onFocus={handleFocus}
+              onSelectState={onSelectScreenState}
               onOpenExternal={host.openExternalUrl}
             />
           )),

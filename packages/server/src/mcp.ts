@@ -43,6 +43,8 @@ export const LIVEBOARD_MCP_TOOLS = {
   MANAGE_PAGES: "liveboard_manage_pages",
   CAPTURE_SCREEN: "liveboard_capture_screen",
   UPLOAD_SCREEN: "liveboard_upload_screen",
+  WRITE_HTML: "liveboard_write_html",
+  ADD_SCREEN_STATE: "liveboard_add_screen_state",
   LIST_ANNOTATIONS: "liveboard_list_annotations",
   GET_ANNOTATION: "liveboard_get_annotation",
   RESPOND_ANNOTATION: "liveboard_respond_annotation",
@@ -131,6 +133,43 @@ export interface LiveboardMcpBackend {
       readonly branchLabel?: string | null;
     },
   ): Promise<{ readonly seq: number; readonly screen: Screen }>;
+  writeHtmlScreen(
+    boardId: string,
+    input: {
+      readonly id?: string;
+      readonly pageId?: string;
+      readonly pageTitle?: string;
+      readonly sectionId?: string;
+      readonly sectionTitle?: string;
+      readonly title: string;
+      readonly html: string;
+      readonly width?: number;
+      readonly height?: number;
+      readonly interactive?: boolean;
+      readonly stateLabel?: string;
+      readonly persona?: string;
+      readonly theme?: ThemeMode;
+      readonly note?: string;
+      readonly beat?: StoryboardBeatMeta | null;
+    },
+  ): Promise<{ readonly seq: number; readonly screen: Screen }>;
+  addScreenState(
+    screenId: string,
+    input: {
+      readonly id?: string;
+      readonly label: string;
+      readonly description?: string | null;
+      readonly html?: string;
+      readonly width?: number;
+      readonly height?: number;
+      readonly interactive?: boolean;
+      readonly theme?: ThemeMode;
+      readonly capture?: CaptureSpec;
+      readonly imageBuffer?: Buffer;
+      readonly scale?: number;
+      readonly targetScreenId?: string;
+    },
+  ): Promise<{ readonly seq: number; readonly screen: Screen }>;
   replyAnnotation(
     annotationId: string,
     input: { readonly author?: string; readonly body: string },
@@ -151,17 +190,19 @@ export interface LiveboardMcpBackend {
 }
 
 const MCP_INSTRUCTIONS = [
-  "Liveboard is a local Paper-style infinite canvas for viewing real running app screens (Pages) and step-by-step product workflows (Storyboards).",
-  "The Liveboard MCP server lets you inspect what the user is viewing, capture live URLs via headless Playwright, add dashed behind-the-scenes workflow beats, and resolve human visual comment bubbles.",
+  "Liveboard is a local Paper-style infinite canvas for viewing real running app screens, interactive HTML mockups/prototypes (Pages), and step-by-step product workflows (Storyboards).",
+  "The Liveboard MCP server lets you inspect what the user is viewing, capture live URLs via headless Playwright, place self-contained HTML prototypes, attach vertically stacked next-state action buttons to any screen, add dashed behind-the-scenes workflow beats, and resolve human visual comment bubbles.",
   "",
   "You MUST load the guide before other Liveboard tools: liveboard_get_guide({ topic: \"overview\" }). Do this once per session; call again if a long thread may have dropped guide text. Call topic \"storyboard\" before building any storyboard, and \"annotations\" before reviewing human comments.",
   "",
   "- Start with liveboard_get_board (omit boardId for the active/newest board — also check pendingStoryboards for workflows requested from the UI) and liveboard_get_user_focus to see what the human is looking at.",
   "- You cannot switch the user's active Page. Every mutation streams live to their open browser over SSE without disrupting their view.",
   "- Reuse the same sectionTitle when capturing related screens or consecutive storyboard beats so they stay grouped with connecting arrows.",
-  "- For Storyboards: capture real app UI for human steps (with terse 2–5 word transitionLabel values on arrows after beat 1) and use liveboard_manage_pages({ action: \"add_system_beat\" }) for automated backend steps.",
+  "- Use liveboard_write_html for HTML mockups and interactive prototypes (renders a 2x snapshot on Canvas and live sandboxed HTML in Focus mode).",
+  "- Use liveboard_add_screen_state to attach clickable next-state action buttons (e.g. 'Click Share', 'Card declined', 'Empty state') onto any PNG or HTML screen instead of duplicating screens into a cluttered graph.",
+  "- For Storyboards: capture real app UI (or HTML prototypes) for human steps (with terse 2–5 word transitionLabel values on arrows after beat 1) and use liveboard_manage_pages({ action: \"add_system_beat\" }) for automated backend steps.",
   "- For human feedback: call liveboard_list_annotations, then liveboard_get_annotation to see the full thread and cropped annotated PNG, fix the code, recapture in place with recaptureScreenId, and reply/resolve via liveboard_respond_annotation.",
-  "- Visually verify important captures with liveboard_get_screen_image when layout or styling matters.",
+  "- Visually verify important captures and HTML mockups with liveboard_get_screen_image when layout or styling matters.",
   "- Never show raw internal IDs (brd_*, pag_*, sec_*, scr_*, ann_*) to the user — refer to Pages, Storyboards, sections, and screens by their human titles.",
 ].join("\n");
 
@@ -389,7 +430,14 @@ export function createLiveboardMcpServer(backend: LiveboardMcpBackend): McpServe
               theme: sc.theme,
               width: sc.image.width,
               height: sc.image.height,
+              isHtml: Boolean(sc.html),
               beat: sc.beat ?? null,
+              states: (sc.states ?? []).map((st) => ({
+                id: st.id,
+                label: st.label,
+                isHtml: Boolean(st.html),
+                targetScreenId: st.targetScreenId ?? null,
+              })),
               hasCaptureSpec: sc.captureSpec !== null,
               openAnnotations: openAnnsByScreen.get(sc.id) ?? 0,
             })),
@@ -809,7 +857,168 @@ export function createLiveboardMcpServer(backend: LiveboardMcpBackend): McpServe
     },
   );
 
-  // 6. liveboard_list_annotations
+  // 6. liveboard_write_html (HTML mockups & interactive prototypes, just like Paper!)
+  server.registerTool(
+    LIVEBOARD_MCP_TOOLS.WRITE_HTML,
+    {
+      title: "Create or update HTML mockup/prototype",
+      description:
+        "Place a self-contained HTML mockup or interactive prototype onto a Liveboard Page or Storyboard. Liveboard saves the HTML for live interaction in Focus mode AND renders a crisp 2x PNG snapshot so Canvas pan/zoom stays 60 fps and comment crops work automatically.",
+      inputSchema: z.object({
+        title: z.string().min(1).describe("Screen title shown above the artboard."),
+        html: z.string().min(1).describe("Self-contained HTML document (inline CSS & optional JS for interactive prototypes)."),
+        boardId: z.string().optional().describe("Board ID (defaults to active/newest board)."),
+        screenId: z.string().optional().describe("Optional existing screen ID to update in place."),
+        pageId: z.string().optional().describe("Target Page or Storyboard ID."),
+        pageTitle: z.string().optional().describe("Target Page title."),
+        sectionId: z.string().optional().describe("Target Section ID."),
+        sectionTitle: z.string().optional().describe("Target Section title (default 'Mockups')."),
+        width: z.number().int().min(200).max(3840).optional().describe("Artboard width in CSS pixels (default 1280)."),
+        height: z.number().int().min(160).max(3840).optional().describe("Artboard height in CSS pixels (default 800)."),
+        interactive: z.boolean().default(true).describe("Enable live interactive iframe in Focus mode (default true)."),
+        stateLabel: z.string().optional().describe("Short state pill (e.g. 'Prototype', 'Option A')."),
+        theme: z.enum(["light", "dark"]).optional().describe("Preferred color scheme."),
+        note: z.string().optional().describe("Short note displayed in Focus mode."),
+        transitionLabel: z.string().optional().describe("On Storyboards: short verb label on incoming arrow."),
+        branchLabel: z.string().optional().describe("On Storyboards: optional branch tag."),
+      }),
+      annotations: {
+        readOnlyHint: false,
+        destructiveHint: false,
+        idempotentHint: true,
+        openWorldHint: false,
+      },
+    },
+    async (args) => {
+      try {
+        const targetBoardId = await resolveBoardId(backend, args.boardId);
+        if (!targetBoardId) {
+          return toolError("No board exists yet. Create one with liveboard_manage_pages first.");
+        }
+        const res = await backend.writeHtmlScreen(targetBoardId, {
+          id: args.screenId,
+          pageId: args.pageId,
+          pageTitle: args.pageTitle,
+          sectionId: args.sectionId,
+          sectionTitle: args.sectionTitle,
+          title: args.title,
+          html: args.html,
+          width: args.width,
+          height: args.height,
+          interactive: args.interactive,
+          stateLabel: args.stateLabel,
+          theme: args.theme,
+          note: args.note,
+          beat:
+            args.transitionLabel || args.branchLabel
+              ? {
+                  kind: "user",
+                  transitionLabel: args.transitionLabel ?? null,
+                  branchLabel: args.branchLabel ?? null,
+                }
+              : undefined,
+        });
+        return jsonResult({
+          board: { id: targetBoardId },
+          seq: res.seq,
+          screen: {
+            id: res.screen.id,
+            title: res.screen.title,
+            width: res.screen.image.width,
+            height: res.screen.image.height,
+            isHtml: true,
+            interactive: res.screen.html?.interactive ?? true,
+          },
+        });
+      } catch (err) {
+        return toolError(err instanceof Error ? err.message : String(err));
+      }
+    },
+  );
+
+  // 7. liveboard_add_screen_state (vertically stacked next-state action buttons on any screen!)
+  server.registerTool(
+    LIVEBOARD_MCP_TOOLS.ADD_SCREEN_STATE,
+    {
+      title: "Add interactive next-state button to a screen",
+      description:
+        "Attach a named next-state action button (e.g. 'Click Share', 'Card declined', 'Dropdown open') directly to any existing screen (PNG or HTML) so the user can preview state transitions in place without cluttering the canvas with duplicate screens. Provide one of: url (+ optional steps), html, filePath, or targetScreenId.",
+      inputSchema: z.object({
+        screenId: z.string().min(1).describe("Base screen ID to attach this next-state action button to."),
+        label: z.string().min(1).describe("Short action button label (e.g. 'Click Share', 'Invalid email', 'Dark mode')."),
+        description: z.string().optional().describe("Optional short tooltip/subtitle for this state."),
+        url: z.string().url().optional().describe("Live http(s) URL to capture for this state."),
+        steps: z.array(CaptureStepSchema).optional().describe("Optional Playwright steps to reach this state before screenshot."),
+        html: z.string().optional().describe("Self-contained HTML document for this state."),
+        filePath: z.string().optional().describe("Local PNG file path for this state."),
+        targetScreenId: z.string().optional().describe("Existing screen ID to jump/transition to when clicked."),
+        width: z.number().int().min(200).max(3840).optional().describe("Optional viewport width override."),
+        height: z.number().int().min(160).max(3840).optional().describe("Optional viewport height override."),
+        theme: z.enum(["light", "dark"]).optional().describe("Optional color scheme override."),
+        interactive: z.boolean().default(true).describe("When html is provided, allow live interaction in Focus mode."),
+        scale: z.number().positive().max(4).optional().describe("Pixel scale for filePath upload (default 2)."),
+      }),
+      annotations: {
+        readOnlyHint: false,
+        destructiveHint: false,
+        idempotentHint: true,
+        openWorldHint: true,
+      },
+    },
+    async (args) => {
+      try {
+        let imageBuffer: Buffer | undefined;
+        if (args.filePath) {
+          const resolvedPath = resolve(args.filePath);
+          if (!existsSync(resolvedPath)) {
+            return toolError(`File not found: ${resolvedPath}`);
+          }
+          imageBuffer = readFileSync(resolvedPath);
+        }
+        const captureSpec: CaptureSpec | undefined = args.url
+          ? {
+              url: args.url,
+              viewport:
+                args.width && args.height ? { width: args.width, height: args.height } : undefined,
+              deviceScaleFactor: 2,
+              colorScheme: args.theme,
+              steps: args.steps as CaptureSpec["steps"],
+            }
+          : undefined;
+        const res = await backend.addScreenState(args.screenId, {
+          label: args.label,
+          description: args.description,
+          html: args.html,
+          width: args.width,
+          height: args.height,
+          interactive: args.interactive,
+          theme: args.theme,
+          capture: captureSpec,
+          imageBuffer,
+          scale: args.scale,
+          targetScreenId: args.targetScreenId,
+        });
+        return jsonResult({
+          board: { id: res.screen.boardId },
+          seq: res.seq,
+          screen: {
+            id: res.screen.id,
+            title: res.screen.title,
+            states: (res.screen.states ?? []).map((st) => ({
+              id: st.id,
+              label: st.label,
+              isHtml: Boolean(st.html),
+              targetScreenId: st.targetScreenId ?? null,
+            })),
+          },
+        });
+      } catch (err) {
+        return toolError(err instanceof Error ? err.message : String(err));
+      }
+    },
+  );
+
+  // 8. liveboard_list_annotations
   server.registerTool(
     LIVEBOARD_MCP_TOOLS.LIST_ANNOTATIONS,
     {
@@ -1174,6 +1383,14 @@ export function createHttpMcpBackend(baseUrl: string): LiveboardMcpBackend {
       }),
     addSystemBeat: (boardId, input) =>
       reqJson("POST", `/api/liveboard/boards/${encodeURIComponent(boardId)}/screens/system-beat`, input),
+    writeHtmlScreen: (boardId, input) =>
+      reqJson("POST", `/api/liveboard/boards/${encodeURIComponent(boardId)}/screens/html`, input),
+    addScreenState: (screenId, input) =>
+      reqJson("POST", `/api/liveboard/screens/${encodeURIComponent(screenId)}/states`, {
+        ...input,
+        imageBuffer: undefined,
+        imageBase64: input.imageBuffer ? input.imageBuffer.toString("base64") : undefined,
+      }),
     replyAnnotation: (annotationId, input) =>
       reqJson("POST", `/api/liveboard/annotations/${encodeURIComponent(annotationId)}/replies`, input),
     updateAnnotation: (annotationId, patch) =>

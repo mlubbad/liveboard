@@ -136,6 +136,11 @@ export class CameraController {
       world.dataset.cameraZoom = String(Number(zoom.toFixed(4)));
       world.dataset.cameraX = String(Math.round(x));
       world.dataset.cameraY = String(Math.round(y));
+      if (zoom >= 0.55) {
+        world.dataset.zoomClose = "1";
+      } else {
+        delete world.dataset.zoomClose;
+      }
     }
     if (zoomReadout) {
       zoomReadout.textContent = `${Math.round(zoom * 100)}%`;

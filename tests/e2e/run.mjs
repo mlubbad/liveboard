@@ -805,10 +805,226 @@ try {
   await page.screenshot({ path: join(shotsDir, "07-storyboard-canvas.png") });
 
   assert.deepEqual(pageErrors, [], `Unexpected page errors: ${pageErrors.join("; ")}`);
-  console.log("PASS 14/14: Storyboards sidebar, pending request + copy prompt, behind-the-scenes beats, arrows, and stepper verified");
+  console.log("PASS 14/15: Storyboards sidebar, pending request + copy prompt, behind-the-scenes beats, arrows, and stepper verified");
+
+  // 15. HTML mockups & interactive prototypes + vertically stacked per-screen next-state action buttons (Canvas & Focus)
+  const { page: pageProto } = await api(
+    liveboard.url,
+    "POST",
+    `/api/liveboard/boards/${board.id}/pages`,
+    { title: "4 Interactive prototypes" },
+  );
+  const protoDefaultHtml = `<!doctype html>
+<html>
+<head><meta charset="utf-8"><style>
+  * { box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, "Inter", sans-serif; }
+  body { margin: 0; min-height: 100vh; background: #0f172a; color: #f8fafc; padding: 48px; display: flex; align-items: center; justify-content: center; }
+  .card { width: 540px; background: #1e293b; border: 1px solid rgba(255,255,255,0.12); border-radius: 18px; padding: 32px; box-shadow: 0 24px 60px rgba(0,0,0,0.45); }
+  h1 { margin: 0 0 8px; font-size: 24px; letter-spacing: -0.02em; }
+  p { margin: 0 0 24px; color: #94a3b8; font-size: 14px; line-height: 1.5; }
+  .row { display: flex; gap: 12px; align-items: center; }
+  button { border: 0; border-radius: 10px; padding: 10px 18px; font-size: 14px; font-weight: 600; cursor: pointer; background: #3b82f6; color: #fff; }
+  button:hover { background: #2563eb; }
+  .status { font-size: 13px; color: #34d399; font-weight: 600; }
+</style></head>
+<body>
+  <div class="card">
+    <h1>Release Checklist</h1>
+    <p>Interactive HTML prototype rendered natively in Liveboard Focus mode with crisp 2x snapshots on Canvas.</p>
+    <div class="row">
+      <button id="proto-cta" type="button">Publish draft</button>
+      <span id="proto-status" class="status">Ready</span>
+    </div>
+  </div>
+  <script>
+    let count = 0;
+    document.getElementById("proto-cta").addEventListener("click", () => {
+      count += 1;
+      document.getElementById("proto-status").textContent = "Published (" + count + ")";
+    });
+  </script>
+</body>
+</html>`;
+
+  const protoShareHtml = `<!doctype html>
+<html>
+<head><meta charset="utf-8"><style>
+  * { box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, "Inter", sans-serif; }
+  body { margin: 0; min-height: 100vh; background: #0f172a; color: #f8fafc; padding: 48px; display: flex; align-items: center; justify-content: center; }
+  .modal { width: 460px; background: #1e293b; border: 1px solid #3b82f6; border-radius: 18px; padding: 28px; box-shadow: 0 24px 60px rgba(0,0,0,0.6); }
+  .badge { display: inline-block; padding: 4px 10px; border-radius: 999px; background: rgba(52,211,153,0.18); color: #34d399; font-size: 12px; font-weight: 600; margin-bottom: 12px; }
+  h2 { margin: 0 0 8px; font-size: 20px; }
+  p { margin: 0; color: #cbd5e1; font-size: 14px; }
+</style></head>
+<body>
+  <div class="modal" data-share-modal="1">
+    <div class="badge">Link ready</div>
+    <h2>Share release link</h2>
+    <p>Anyone in Northwind can review this prototype and pin comments.</p>
+  </div>
+</body>
+</html>`;
+
+  const protoErrorHtml = `<!doctype html>
+<html>
+<head><meta charset="utf-8"><style>
+  * { box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, "Inter", sans-serif; }
+  body { margin: 0; min-height: 100vh; background: #0f172a; color: #f8fafc; padding: 48px; display: flex; align-items: center; justify-content: center; }
+  .alert { width: 460px; background: #2c1519; border: 1px solid #ef4444; border-radius: 18px; padding: 28px; }
+  h2 { margin: 0 0 8px; font-size: 20px; color: #fca5a5; }
+  p { margin: 0; color: #fecaca; font-size: 14px; }
+</style></head>
+<body>
+  <div class="alert" data-error-state="1">
+    <h2>Publish blocked</h2>
+    <p>Two required checks have not passed yet. Retry once CI finishes.</p>
+  </div>
+</body>
+</html>`;
+
+  const { screen: scrProto } = await api(
+    liveboard.url,
+    "POST",
+    `/api/liveboard/boards/${board.id}/screens/html`,
+    {
+      pageId: pageProto.id,
+      sectionTitle: "Release flow",
+      title: "Release Checklist",
+      stateLabel: "Default",
+      width: 1040,
+      height: 680,
+      html: protoDefaultHtml,
+    },
+  );
+  const { screen: scrProtoWithShare } = await api(
+    liveboard.url,
+    "POST",
+    `/api/liveboard/screens/${scrProto.id}/states`,
+    {
+      label: "Click Share",
+      description: "Opens share link modal",
+      html: protoShareHtml,
+    },
+  );
+  const stShare = scrProtoWithShare.states.at(-1);
+  const { screen: scrProtoWithError } = await api(
+    liveboard.url,
+    "POST",
+    `/api/liveboard/screens/${scrProto.id}/states`,
+    {
+      label: "Publish blocked",
+      description: "Shows CI error banner",
+      html: protoErrorHtml,
+    },
+  );
+  const stError = scrProtoWithError.states.at(-1);
+
+  // Also add a PNG screen on the same page with an inline next-state button to prove states work on PNGs too!
+  const { screen: scrPngWithState } = await api(
+    liveboard.url,
+    "POST",
+    `/api/liveboard/boards/${board.id}/screens/capture`,
+    {
+      pageId: pageProto.id,
+      sectionTitle: "Release flow",
+      title: "Live App View",
+      stateLabel: "Dashboard",
+      capture: { url: `${fixture.url}/`, viewport: { width: 1040, height: 680 } },
+    },
+  );
+  const { screen: scrPngUpdated } = await api(
+    liveboard.url,
+    "POST",
+    `/api/liveboard/screens/${scrPngWithState.id}/states`,
+    {
+      label: "Click Settings",
+      capture: { url: `${fixture.url}/settings`, viewport: { width: 1040, height: 680 } },
+    },
+  );
+  const stPngSettings = scrPngUpdated.states.at(-1);
+
+  // Navigate to the Prototypes page and verify HTML badge + Canvas state rail swap on PNG screen
+  await page.locator(`[data-page-item="${pageProto.id}"]`).click();
+  await page.locator(`[data-artboard="${scrProto.id}"]`).waitFor({ state: "visible" });
+  await page.locator(`[data-html-badge="${scrProto.id}"]`).waitFor({ state: "visible" });
+
+  // Select the PNG screen so its Canvas state rail appears, swap its state in place, and verify img src changes!
+  await page.locator(`[data-artboard-frame="${scrPngWithState.id}"]`).click();
+  const pngImg = page.locator(`[data-artboard-frame="${scrPngWithState.id}"] img`);
+  const pngSrcBefore = await pngImg.getAttribute("src");
+  await page.locator(`[data-state-rail="${scrPngWithState.id}"] [data-state-btn="${stPngSettings.id}"]`).click();
+  const pngSrcAfter = await pngImg.getAttribute("src");
+  assert.notEqual(pngSrcAfter, pngSrcBefore, "Clicking a Canvas state button must swap the artboard image in place");
+
+  // Zoom slightly closer and capture Canvas screenshot showing stacked state buttons on both HTML and PNG screens!
+  await page.locator('[aria-label="Zoom in"]').click();
+  await page.waitForTimeout(120);
+  await page.locator(`[data-artboard-frame="${scrProto.id}"]`).click();
+  await page.waitForTimeout(120);
+  await page.screenshot({ path: join(shotsDir, "08-html-states-canvas.png") });
+
+  await page.locator(`[data-state-rail="${scrPngWithState.id}"] [data-state-btn="default"]`).click();
+  assert.equal(await pngImg.getAttribute("src"), pngSrcBefore, "Clicking Default must restore original image");
+
+  // Double-click the HTML prototype to enter Focus mode
+  await page.locator(`[data-artboard-frame="${scrProto.id}"]`).dblclick();
+  await page.locator(`[data-liveboard-focus="${scrProto.id}"]`).waitFor({ state: "visible" });
+  await page.locator(`[data-liveboard-html-frame="${scrProto.id}"]`).waitFor({ state: "visible" });
+  await page.locator("[data-focus-state-rail]").waitFor({ state: "visible" });
+
+  // Interact with the REAL live HTML prototype inside the sandboxed iframe!
+  const protoFrame = page.frameLocator(`[data-liveboard-html-frame="${scrProto.id}"]`);
+  await protoFrame.locator("#proto-cta").click();
+  assert.equal(
+    await protoFrame.locator("#proto-status").textContent(),
+    "Published (1)",
+    "Live HTML prototype iframe must respond to real clicks in Focus mode",
+  );
+  await page.screenshot({ path: join(shotsDir, "09-html-states-focus-interactive.png") });
+
+  // Click "Click Share" in the Focus state rail -> iframe swaps cleanly to Share modal HTML!
+  await page.locator(`[data-focus-state-btn="${stShare.id}"]`).click();
+  await protoFrame.locator("[data-share-modal]").waitFor({ state: "visible" });
+  assert.equal(
+    (await page.locator("[data-focus-active-state]").textContent())?.trim(),
+    "Click Share",
+  );
+  await page.waitForTimeout(120);
+  await page.screenshot({ path: join(shotsDir, "10-html-states-focus-swapped.png") });
+
+  // Click "Publish blocked" -> swaps cleanly to error banner HTML!
+  await page.locator(`[data-focus-state-btn="${stError.id}"]`).click();
+  await protoFrame.locator("[data-error-state]").waitFor({ state: "visible" });
+
+  // Switch back to Default, toggle Snapshot mode, then back to Live HTML
+  await page.locator('[data-focus-state-btn="default"]').click();
+  await protoFrame.locator("#proto-cta").waitFor({ state: "visible" });
+  await page.locator('[data-focus-view="snapshot"]').click();
+  await page.locator(`[data-liveboard-html-frame="${scrProto.id}"]`).waitFor({ state: "hidden" });
+  await page.locator('[data-focus-view="html"]').click();
+  await page.locator(`[data-liveboard-html-frame="${scrProto.id}"]`).waitFor({ state: "visible" });
+
+  // Switch to Comment tool and pin a bubble right over the live HTML prototype!
+  await page.locator('[data-tool-btn="comment"]').click();
+  const focusFrameBox = await page.locator(".lb-focus-frame").boundingBox();
+  assert.ok(focusFrameBox, "Focus frame bounding box must exist");
+  await page.mouse.click(focusFrameBox.x + focusFrameBox.width * 0.45, focusFrameBox.y + focusFrameBox.height * 0.4);
+  await page.locator("[data-bubble-draft-input]").waitFor({ state: "visible" });
+  await page.locator("[data-bubble-draft-input]").fill("Bump contrast on the Publish CTA");
+  await page.locator("[data-bubble-draft-save]").click();
+  await page.locator("[data-bubble-marker]").first().waitFor({ state: "visible" });
+
+  // Exit Focus back to Canvas via Esc (1: close open bubble card, 2: reset tool to select, 3: exit Focus)
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Escape");
+  await page.locator("[data-liveboard-canvas]").waitFor({ state: "visible" });
+
+  assert.deepEqual(pageErrors, [], `Unexpected page errors: ${pageErrors.join("; ")}`);
+  console.log("PASS 15/15: HTML prototypes (live Focus iframe + 2x Canvas snapshot) and vertically stacked next-state buttons verified");
 
   await context.close();
-  console.log(`\nALL 14/14 E2E CHECKS PASSED. Screenshots written to ${shotsDir}`);
+  console.log(`\nALL 15/15 E2E CHECKS PASSED. Screenshots written to ${shotsDir}`);
 } finally {
   await browser.close();
   await liveboard.close();
