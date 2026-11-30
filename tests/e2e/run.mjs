@@ -728,13 +728,14 @@ try {
   await page.locator("[data-manual-body]").waitFor({ state: "visible" });
   await page.locator("[data-copy-connect-prompt]").click();
 
-  // Close via Done and verify sidebar badge shows BOTH connected agent icons (Claude + Codex) and count 2!
+  // Close via Done and verify sidebar pill shows the 4 Plannotator agent marks and connected count 2!
   await page.locator("[data-connect-done]").click();
   await page.locator("[data-connect-modal]").waitFor({ state: "hidden" });
-  await page.locator('[data-sidebar-connected-icon="claude"]').waitFor({ state: "visible" });
-  await page.locator('[data-sidebar-connected-icon="codex"]').waitFor({ state: "visible" });
+  for (const mark of ["claude", "codex", "pi", "opencode"]) {
+    await page.locator(`[data-connect-pill-icon="${mark}"]`).waitFor({ state: "visible" });
+  }
   const connectedBadge = await page.locator("[data-connected-agents-count]").textContent();
-  assert.equal(connectedBadge?.trim(), "2", "Sidebar connect button should display 2 connected agents");
+  assert.equal(connectedBadge?.trim(), "2", "Sidebar connect pill should display 2 connected agents");
 
   assert.deepEqual(pageErrors, [], `Unexpected page errors: ${pageErrors.join("; ")}`);
   console.log("PASS 13/13: Connect your agent modal, one-click Claude/Codex MCP install, manual view, and connected count verified");

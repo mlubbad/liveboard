@@ -8,7 +8,6 @@ import {
   Map as MapIcon,
   MessageCircle,
   PanelLeftClose,
-  Plug,
   Plus,
 } from "lucide-react";
 import {
@@ -31,6 +30,8 @@ export interface PageNavEntry {
 type AddPageState =
   | { readonly kind: "idle" }
   | { readonly kind: "editing"; readonly title: string; readonly submitting: boolean };
+
+const CONNECT_PILL_AGENTS: readonly AgentHarnessId[] = ["claude", "codex", "pi", "opencode"];
 
 export function PagesSidebar({
   boardName,
@@ -250,26 +251,22 @@ export function PagesSidebar({
         <div className="lb-sidebar-foot">
           <button
             type="button"
-            className="lb-sidebar-connect-btn"
+            className="lb-cpill"
             data-connect-agents-btn=""
             onClick={onOpenConnectAgents}
           >
-            <span className="lb-sidebar-connect-icons" aria-hidden="true">
-              {connectedAgents.length > 0 ? (
-                connectedAgents.slice(0, 3).map((agentId) => (
-                  <span
-                    key={agentId}
-                    className="lb-sidebar-connect-glyph"
-                    data-sidebar-connected-icon={agentId}
-                  >
-                    <AgentIcon agent={agentId} size={13} />
-                  </span>
-                ))
-              ) : (
-                <Plug size={14} />
-              )}
+            <span className="lb-cpill-ags" aria-hidden="true">
+              {CONNECT_PILL_AGENTS.map((agentId) => (
+                <span
+                  key={agentId}
+                  className="lb-cpill-ag"
+                  data-connect-pill-icon={agentId}
+                >
+                  <AgentIcon agent={agentId} size={15} />
+                </span>
+              ))}
             </span>
-            <span className="lb-sidebar-connect-label">Connect agents</span>
+            <span className="lb-cpill-l">Connect agents</span>
             {connectedAgents.length > 0 && (
               <span className="lb-sidebar-connect-pill" data-connected-agents-count="">
                 <span className="lb-sidebar-connect-dot" aria-hidden="true" />

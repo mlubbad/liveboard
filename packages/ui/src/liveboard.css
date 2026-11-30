@@ -1294,67 +1294,121 @@
 }
 
 .lb-empty-connect-btn {
-  margin-top: 4px;
-  height: 34px;
-  padding: 0 14px;
-  border-radius: 8px;
-  font-weight: 600;
+  margin-top: 6px;
 }
 
 /* ------------------------------------------------------------------------- */
-/* Connect your agent trigger buttons & Paper-inspired MCP modal             */
+/* Connect your agent trigger pill (Plannotator Inbox style) & MCP modal     */
 
 .lb-sidebar-foot {
   flex: 0 0 auto;
-  padding: 10px;
+  padding: 10px 10px 12px;
   border-top: 1px solid var(--lb-border);
 }
 
-.lb-sidebar-connect-btn {
-  width: 100%;
-  height: 34px;
-  padding: 0 10px;
-  display: flex;
+/* Plannotator Inbox .ib-cpill style: outlined pill, four agent marks in their own colors,
+   card-fan hover tilt (pivot bottom center), and clean label. */
+.lb-cpill {
+  display: inline-flex;
   align-items: center;
   gap: 8px;
-  border: 1px solid var(--lb-border);
-  border-radius: 8px;
-  background: var(--lb-surface-hover);
+  box-sizing: border-box;
+  width: max-content;
+  max-width: 100%;
+  height: 34px;
+  padding: 0 11px 0 10px;
+  border: 1px solid var(--lb-border-strong);
+  border-radius: 999px;
+  background: transparent;
   color: var(--lb-fg);
   font: 500 12.5px/1 var(--lb-font-sans);
+  text-align: left;
   cursor: pointer;
+  flex-shrink: 0;
   transition: background 120ms ease, border-color 120ms ease;
 }
 
-.lb-sidebar-connect-btn:hover {
-  border-color: var(--lb-border-strong);
-  background: var(--lb-surface-solid);
+.lb-cpill:hover {
+  background: var(--lb-surface-hover);
 }
 
-.lb-sidebar-connect-icons {
+.lb-cpill:focus-visible {
+  outline: 2px solid var(--lb-accent);
+  outline-offset: 2px;
+}
+
+.lb-cpill-compact {
+  height: 28px;
+  padding: 0 10px 0 8px;
+  gap: 7px;
+  font-size: 12px;
+}
+
+.lb-cpill-ags {
   display: inline-flex;
   align-items: center;
-  justify-content: center;
   gap: 3px;
-  color: var(--lb-fg-muted);
   flex: none;
+  color: var(--lb-fg);
 }
 
-.lb-sidebar-connect-glyph {
+.lb-cpill-ag {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 15px;
-  height: 15px;
   flex: none;
+  transform-origin: 50% 100%;
+  transform: rotate(0deg);
+  transition: transform 176ms cubic-bezier(0.165, 0.84, 0.44, 1);
 }
 
-.lb-sidebar-connect-label {
-  flex: 1 1 auto;
-  text-align: left;
-  white-space: nowrap;
+.lb-cpill-ag:is(:nth-child(1), :nth-child(4)) {
+  transition-delay: 20ms;
+}
+
+.lb-cpill-ag:nth-child(1) {
+  --lb-tilt: -9deg;
+}
+
+.lb-cpill-ag:nth-child(2) {
+  --lb-tilt: -2.07deg;
+}
+
+.lb-cpill-ag:nth-child(3) {
+  --lb-tilt: 2.07deg;
+}
+
+.lb-cpill-ag:nth-child(4) {
+  --lb-tilt: 9deg;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .lb-cpill:focus-visible .lb-cpill-ag {
+    transform: rotate(var(--lb-tilt));
+    transition-duration: 220ms;
+    transition-delay: 0ms;
+  }
+  .lb-cpill:focus-visible .lb-cpill-ag:is(:nth-child(1), :nth-child(4)) {
+    transition-delay: 20ms;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) and (hover: hover) {
+  .lb-cpill:hover .lb-cpill-ag {
+    transform: rotate(var(--lb-tilt));
+    transition-duration: 220ms;
+    transition-delay: 0ms;
+  }
+  .lb-cpill:hover .lb-cpill-ag:is(:nth-child(1), :nth-child(4)) {
+    transition-delay: 20ms;
+  }
+}
+
+.lb-cpill-l {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .lb-sidebar-connect-pill {
@@ -1380,27 +1434,6 @@
   height: 6px;
   border-radius: 999px;
   background: #22c55e;
-}
-
-.lb-hud-connect-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  height: 28px;
-  padding: 0 10px;
-  border: 1px solid var(--lb-border);
-  border-radius: var(--lb-radius-sm);
-  background: var(--lb-surface-solid);
-  color: var(--lb-fg);
-  font: 500 12.5px/1 var(--lb-font-sans);
-  cursor: pointer;
-  white-space: nowrap;
-  transition: background 120ms ease, border-color 120ms ease;
-}
-
-.lb-hud-connect-btn:hover {
-  background: var(--lb-surface-hover);
-  border-color: var(--lb-border-strong);
 }
 
 .lb-modal-backdrop {

@@ -3,7 +3,7 @@
 // Explicit LoadState and ViewMode discriminated unions — no implicit state machines.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Maximize, Minus, Moon, PanelLeftOpen, Plug, Plus, Sun } from "lucide-react";
+import { Maximize, Minus, Moon, PanelLeftOpen, Plus, Sun } from "lucide-react";
 import {
   DEFAULT_PAGE_ID,
   isDividerPage,
@@ -29,6 +29,9 @@ import { ConnectAgentsModal } from "./ConnectAgentsModal";
 import { FocusView } from "./FocusView";
 import { PagesSidebar, type PageNavEntry } from "./PagesSidebar";
 import { MARKUP_COLORS, ToolPill } from "./ToolPill";
+
+/** The four signature Plannotator agent marks shown on the Connect agents pill. */
+const CONNECT_PILL_AGENTS: readonly AgentHarnessId[] = ["claude", "codex", "pi", "opencode"];
 
 /** Explicit sidebar visibility preference — auto opens when a board has 2+ Pages. */
 type SidebarPreference = "auto" | "open" | "closed";
@@ -490,12 +493,18 @@ export function LiveboardSurface({
           {host.getAgentConnections && (
             <button
               type="button"
-              className="lb-btn lb-btn-primary lb-empty-connect-btn"
+              className="lb-cpill lb-empty-connect-btn"
               data-connect-agents-btn=""
               onClick={() => setConnectOpen(true)}
             >
-              <Plug size={14} />
-              <span>Connect your agent</span>
+              <span className="lb-cpill-ags" aria-hidden="true">
+                {CONNECT_PILL_AGENTS.map((agentId) => (
+                  <span key={agentId} className="lb-cpill-ag">
+                    <AgentIcon agent={agentId} size={15} />
+                  </span>
+                ))}
+              </span>
+              <span className="lb-cpill-l">Connect agents</span>
             </button>
           )}
           <pre className="lb-empty-code">
@@ -603,26 +612,22 @@ export function LiveboardSurface({
                     {!sidebarOpen && host.getAgentConnections && (
                       <button
                         type="button"
-                        className="lb-hud-connect-btn"
+                        className="lb-cpill lb-cpill-compact"
                         data-connect-agents-btn=""
                         onClick={() => setConnectOpen(true)}
                       >
-                        <span className="lb-sidebar-connect-icons" aria-hidden="true">
-                          {connectedAgents.length > 0 ? (
-                            connectedAgents.slice(0, 3).map((agentId) => (
-                              <span
-                                key={agentId}
-                                className="lb-sidebar-connect-glyph"
-                                data-sidebar-connected-icon={agentId}
-                              >
-                                <AgentIcon agent={agentId} size={13} />
-                              </span>
-                            ))
-                          ) : (
-                            <Plug size={13} />
-                          )}
+                        <span className="lb-cpill-ags" aria-hidden="true">
+                          {CONNECT_PILL_AGENTS.map((agentId) => (
+                            <span
+                              key={agentId}
+                              className="lb-cpill-ag"
+                              data-connect-pill-icon={agentId}
+                            >
+                              <AgentIcon agent={agentId} size={14} />
+                            </span>
+                          ))}
                         </span>
-                        <span>Connect agents</span>
+                        <span className="lb-cpill-l">Connect agents</span>
                         {connectedAgents.length > 0 && (
                           <span className="lb-sidebar-connect-pill" data-connected-agents-count="">
                             <span className="lb-sidebar-connect-dot" aria-hidden="true" />
