@@ -1740,6 +1740,34 @@
   background: rgba(34, 197, 94, 0.12);
 }
 
+.lb-connect-reload {
+  margin-top: 8px;
+  padding: 9px 12px;
+  border-radius: 8px;
+  background: var(--lb-ground);
+  border: 1px solid var(--lb-border);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.lb-connect-reload-text {
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--lb-fg-muted);
+}
+
+.lb-connect-reload-code {
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--lb-surface-solid);
+  border: 1px solid var(--lb-border-strong);
+  font-family: var(--lb-font-mono);
+  font-size: 11.5px;
+  color: var(--lb-fg);
+}
+
 .lb-connect-error {
   margin-top: 8px;
   padding: 8px 12px;

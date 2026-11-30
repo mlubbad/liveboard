@@ -259,6 +259,41 @@ export function ConnectAgentsModal({
                     </div>
                   )}
 
+                  {activeAgent.connected && activeAgent.canAutoInstall && (
+                    <div
+                      className="lb-connect-reload"
+                      data-agent-reload-hint={activeAgent.id}
+                    >
+                      {activeAgent.id === "claude" ? (
+                        <>
+                          <span className="lb-connect-reload-text">
+                            Already open in Claude Code? Run{" "}
+                            <code className="lb-connect-reload-code">/reload-plugins</code> so it
+                            picks up Liveboard right away.
+                          </span>
+                          <button
+                            type="button"
+                            className="lb-chip-btn"
+                            data-copy-reload-cmd=""
+                            onClick={() => void handleCopy("reload-claude", "/reload-plugins")}
+                          >
+                            {copiedKey === "reload-claude" ? (
+                              <Check size={12} />
+                            ) : (
+                              <Copy size={12} />
+                            )}
+                            <span>{copiedKey === "reload-claude" ? "Copied" : "Copy"}</span>
+                          </button>
+                        </>
+                      ) : (
+                        <span className="lb-connect-reload-text">
+                          Already open in {activeAgent.label}? Start a new session or reload MCP
+                          servers to pick up Liveboard.
+                        </span>
+                      )}
+                    </div>
+                  )}
+
                   {installError && (
                     <div className="lb-connect-error" role="alert">
                       {installError}

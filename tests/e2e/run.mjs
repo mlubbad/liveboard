@@ -709,10 +709,13 @@ try {
     await page.locator(`[data-agent-tab="${agentId}"]`).waitFor({ state: "visible" });
   }
 
-  // Click "Add to Claude" -> updates temp ~/.claude.json and lights up live connected status!
+  // Click "Add to Claude" -> updates temp ~/.claude.json, lights up connected status, and shows /reload-plugins hint!
   await page.locator('[data-agent-install-btn="claude"]').click();
   await page.locator('[data-agent-connected="claude"]').waitFor({ state: "visible" });
   await page.locator("[data-agent-installed-status]").waitFor({ state: "visible" });
+  await page.locator('[data-agent-reload-hint="claude"]').waitFor({ state: "visible" });
+  const reloadText = await page.locator('[data-agent-reload-hint="claude"]').textContent();
+  assert.ok(reloadText?.includes("/reload-plugins"), "Claude connected state must tell user to run /reload-plugins");
   const installedClaude = JSON.parse(readFileSync(join(fakeMcpHome, ".claude.json"), "utf8"));
   assert.ok(installedClaude.mcpServers.liveboard, "One-click Add to Claude must write ~/.claude.json");
 
