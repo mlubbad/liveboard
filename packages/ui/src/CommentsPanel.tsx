@@ -190,11 +190,13 @@ export const CommentsPanel = memo(function CommentsPanel({
                       {isOtherPage ? `${item.pageTitle} · ${item.screenTitle}` : item.screenTitle}
                     </span>
                   </span>
-                  {ann.status === "resolved" && (
+                  {item.unread ? (
+                    <span className="lb-comment-new-tag">New</span>
+                  ) : ann.status === "resolved" ? (
                     <span className="lb-comment-resolved-icon" aria-label="Resolved">
                       <IconCheckCircle size={12} />
                     </span>
-                  )}
+                  ) : null}
                 </div>
 
                 <p className="lb-comment-body">

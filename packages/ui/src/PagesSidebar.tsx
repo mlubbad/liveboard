@@ -21,7 +21,6 @@ import {
   IconSidebarLeft,
   IconSun,
   IconSymbolDiffstat,
-  IconTrash,
   IconWaiting,
   IconWorkflow,
 } from "@pierre/icons";
@@ -725,16 +724,17 @@ export function PagesSidebar({
                         aria-expanded={Boolean(deletedOpenByPage[entry.page.id])}
                         onClick={() => toggleDeletedForPage(entry.page.id)}
                       >
-                        <IconChevron
-                          size={10}
-                          className="lb-sidebar-deleted-chevron"
-                          style={{
-                            transform: deletedOpenByPage[entry.page.id]
-                              ? "rotate(0deg)"
-                              : "rotate(-90deg)",
-                          }}
-                        />
-                        <IconTrash size={11} />
+                        <span className="lb-sidebar-deleted-slot" aria-hidden="true">
+                          <IconChevron
+                            size={10}
+                            className="lb-sidebar-deleted-chevron"
+                            style={{
+                              transform: deletedOpenByPage[entry.page.id]
+                                ? "rotate(0deg)"
+                                : "rotate(-90deg)",
+                            }}
+                          />
+                        </span>
                         <span className="lb-sidebar-deleted-label">Deleted</span>
                         <span className="lb-sidebar-count">{entry.deletedScreens.length}</span>
                       </button>
@@ -1004,16 +1004,17 @@ export function PagesSidebar({
                         aria-expanded={Boolean(deletedOpenByPage[entry.page.id])}
                         onClick={() => toggleDeletedForPage(entry.page.id)}
                       >
-                        <IconChevron
-                          size={10}
-                          className="lb-sidebar-deleted-chevron"
-                          style={{
-                            transform: deletedOpenByPage[entry.page.id]
-                              ? "rotate(0deg)"
-                              : "rotate(-90deg)",
-                          }}
-                        />
-                        <IconTrash size={11} />
+                        <span className="lb-sidebar-deleted-slot" aria-hidden="true">
+                          <IconChevron
+                            size={10}
+                            className="lb-sidebar-deleted-chevron"
+                            style={{
+                              transform: deletedOpenByPage[entry.page.id]
+                                ? "rotate(0deg)"
+                                : "rotate(-90deg)",
+                            }}
+                          />
+                        </span>
                         <span className="lb-sidebar-deleted-label">Deleted</span>
                         <span className="lb-sidebar-count">{entry.deletedScreens.length}</span>
                       </button>
