@@ -3847,3 +3847,18 @@
   white-space: pre-wrap;
   user-select: text;
 }
+
+.lb-state-rec-star {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  color: var(--lb-diff-change-fg);
+}
+
+.lb-version-chip {
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--lb-surface-hover);
+  color: var(--lb-fg-muted);
+}

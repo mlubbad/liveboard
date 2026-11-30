@@ -883,8 +883,19 @@ export function LiveboardSurface({
         ...prev,
         [screenId]: stateId,
       }));
+      // When the screen has proposed options, persist the human's choice so it stays on front across reloads
+      // and connected agents / Plannotator Inbox can read `screen.decision.pickedStateId`.
+      if (host.pickScreenOption && snapshot) {
+        const sc = snapshot.screens.find((s) => s.id === screenId);
+        const states = sc?.states ?? [];
+        const hasProposed = states.some((s) => s.kind === "proposed");
+        const chosen = stateId ? states.find((s) => s.id === stateId) : null;
+        if (hasProposed && (stateId === null || chosen?.kind === "proposed")) {
+          void host.pickScreenOption(screenId, stateId ?? "current").catch(() => {});
+        }
+      }
     },
-    [handleStepFocus, viewMode.kind],
+    [handleStepFocus, host, snapshot, viewMode.kind],
   );
 
   const focusedScreen =
@@ -1398,7 +1409,7 @@ export function LiveboardSurface({
               <FocusView
                 screen={focusedScreen}
                 screens={orderedScreens}
-                activeStateId={activeStateByScreen[focusedScreen.id] ?? null}
+                activeStateId={activeStateByScreen[focusedScreen.id]}
                 initialCompareMode={focusCompareMode}
                 annotations={annotationsByScreen.get(focusedScreen.id) ?? []}
                 activity={activityByScreen.get(focusedScreen.id) ?? null}

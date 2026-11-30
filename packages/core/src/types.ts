@@ -266,9 +266,11 @@ export interface ScreenStateVariant {
   readonly id: string;
   /** "state" for normal interactive UI states; "proposed" for before-vs-after proposed changes. */
   readonly kind?: ScreenStateKind;
-  /** Short action button label, e.g. "Click Share", "Card declined", "Proposed change". */
+  /** Short action button label, e.g. "Click Share", "Card declined", "Path A". */
   readonly label: string;
   readonly description?: string | null;
+  /** When proposing alternatives, marks the agent's recommended option (auto-surfaced to the front). */
+  readonly recommended?: boolean;
   /** Inline swapped image for this state (when null/omitted, uses targetScreenId). */
   readonly image?: ScreenImage | null;
   /** Optional interactive HTML document for this state. */
@@ -277,6 +279,25 @@ export interface ScreenStateVariant {
   readonly targetScreenId?: string | null;
   readonly captureSpec?: CaptureSpec | null;
   readonly createdAt: string;
+}
+
+/** Explicit decision state on a screen with proposed options (aligned with Plannotator Inbox's open -> picked model). */
+export interface ScreenDecision {
+  readonly status: "open" | "picked";
+  /** State ID chosen by the human (or "current" if they explicitly chose to keep Before). Null while open. */
+  readonly pickedStateId: string | null;
+  /** Agent-recommended state ID (auto-surfaced to the front while status is "open"). */
+  readonly recommendedStateId: string | null;
+  readonly updatedAt: string;
+}
+
+/** Compact historical version entry (content-addressed hash reference — zero duplicated bytes on disk). */
+export interface ScreenVersionEntry {
+  readonly version: number;
+  readonly image: ScreenImage;
+  readonly html?: ScreenHtml | null;
+  readonly capturedAt: string;
+  readonly summary?: string | null;
 }
 
 export interface Screen {
@@ -298,6 +319,12 @@ export interface Screen {
   readonly beat?: StoryboardBeatMeta | null;
   /** Optional proposal diff classification (proposed change, addition, or removal). */
   readonly proposal?: ScreenProposal | null;
+  /** Optional explicit decision record when proposed alternatives exist on this screen. */
+  readonly decision?: ScreenDecision | null;
+  /** Monotonic version number incremented each time the base screen content updates in place (v1, v2, v3…). */
+  readonly version?: number;
+  /** Prior version snapshots (newest first, up to 10) kept by content hash when a screen updates in place. */
+  readonly history?: readonly ScreenVersionEntry[];
   /** Optional explicit world position; when null, the Paper-style layout engine places it. */
   readonly position: Point | null;
   readonly image: ScreenImage;
@@ -311,6 +338,37 @@ export interface Screen {
   readonly createdAt: string;
   readonly updatedAt: string;
   readonly deletedAt: string | null;
+}
+
+/**
+ * Pure front-face resolver for Canvas & Focus:
+ * 1. Human's explicit persisted pick (`decision.status === "picked"` -> picked state, or null if "current").
+ * 2. Agent's recommended proposal (`decision.recommendedStateId` or `variant.recommended`).
+ * 3. Latest proposed change (so humans always see the latest proposed state on top, never stale Before).
+ * 4. Base screen (`null`).
+ */
+export function resolveFrontStateId(screen: Screen): string | null {
+  const states = screen.states ?? [];
+  if (states.length === 0) return null;
+  if (screen.decision?.status === "picked") {
+    if (screen.decision.pickedStateId === "current" || !screen.decision.pickedStateId) {
+      return null;
+    }
+    if (states.some((s) => s.id === screen.decision!.pickedStateId)) {
+      return screen.decision.pickedStateId;
+    }
+  }
+  const proposed = states.filter((s) => s.kind === "proposed");
+  if (proposed.length === 0) return null;
+  if (
+    screen.decision?.recommendedStateId &&
+    proposed.some((s) => s.id === screen.decision!.recommendedStateId)
+  ) {
+    return screen.decision.recommendedStateId;
+  }
+  const flagged = proposed.find((s) => s.recommended);
+  if (flagged) return flagged.id;
+  return proposed[proposed.length - 1]!.id;
 }
 
 // ---------------------------------------------------------------------------

@@ -239,6 +239,20 @@ export function createStandaloneHost(baseUrl = ""): LiveboardHost {
       return data.screen;
     },
 
+    async pickScreenOption(screenId: string, pickedStateId: string | null): Promise<Screen> {
+      const res = await fetch(
+        `${prefix}/api/liveboard/screens/${encodeURIComponent(screenId)}/decision`,
+        {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ pickedStateId }),
+        },
+      );
+      if (!res.ok) throw new Error(`Failed to save screen choice (HTTP ${res.status})`);
+      const data = (await res.json()) as { screen: Screen };
+      return data.screen;
+    },
+
     async getAgentConnections(): Promise<AgentConnectionsStatus> {
       const res = await fetch(`${prefix}/api/liveboard/mcp/status`);
       if (!res.ok) throw new Error(`Failed to load agent status (HTTP ${res.status})`);

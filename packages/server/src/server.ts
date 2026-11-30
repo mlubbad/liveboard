@@ -716,6 +716,7 @@ export async function startLiveboardServer(
         kind: input.kind,
         label: input.label,
         description: input.description ?? null,
+        recommended: input.recommended,
         image,
         html: htmlMeta,
         targetScreenId: input.targetScreenId ?? null,
@@ -1212,6 +1213,7 @@ export async function startLiveboardServer(
         kind: body.kind === "proposed" ? ("proposed" as ScreenStateKind) : "state",
         label: body.label.trim(),
         description: typeof body.description === "string" ? body.description : null,
+        recommended: body.recommended === true ? true : body.recommended === false ? false : undefined,
         html: typeof body.html === "string" ? body.html : undefined,
         width: typeof body.width === "number" ? body.width : undefined,
         height: typeof body.height === "number" ? body.height : undefined,
@@ -1311,6 +1313,20 @@ export async function startLiveboardServer(
       });
 
       sendJson(res, 201, { seq: store.currentSeq(), screen });
+      return;
+    }
+
+    // Persist the human's preferred option/path for a screen (aligned with Plannotator Inbox decisions)
+    const decisionMatch = /^\/api\/liveboard\/screens\/([^/]+)\/decision$/u.exec(pathname);
+    if (decisionMatch && method === "POST") {
+      const screenId = decodeURIComponent(decisionMatch[1]!);
+      const body = await readJsonBody(req);
+      const pickedStateId =
+        typeof body.pickedStateId === "string" && body.pickedStateId.trim() !== ""
+          ? body.pickedStateId.trim()
+          : null;
+      const screen = store.setScreenDecision(screenId, pickedStateId);
+      sendJson(res, 200, { seq: store.currentSeq(), screen });
       return;
     }
 

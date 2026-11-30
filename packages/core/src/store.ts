@@ -730,6 +730,44 @@ export class LiveboardStore {
     const id = input.id?.trim() || makeId("scr");
     const existing = this.screens.get(id);
 
+    const nextHtml = input.html !== undefined ? input.html : existing?.html ?? null;
+    const contentChanged = Boolean(
+      existing &&
+        (existing.image.hash !== input.image.hash ||
+          (existing.html?.hash ?? null) !== (nextHtml?.hash ?? null)),
+    );
+    const prevVersion = existing?.version ?? 1;
+    const nextVersion = existing ? (contentChanged ? prevVersion + 1 : prevVersion) : 1;
+    const nextHistory =
+      existing && contentChanged
+        ? [
+            {
+              version: prevVersion,
+              image: existing.image,
+              html: existing.html ?? null,
+              capturedAt: existing.capturedAt,
+              summary: existing.note ?? existing.proposal?.summary ?? null,
+            },
+            ...(existing.history ?? []),
+          ].slice(0, 10)
+        : (existing?.history ?? []);
+
+    // When base content is updated in place (e.g. after implementing feedback), clear superseded proposed variants
+    // unless caller explicitly passed states, while keeping normal interactive UI states intact.
+    const nextStates =
+      input.states !== undefined
+        ? [...input.states]
+        : contentChanged
+          ? (existing?.states ?? []).filter((s) => s.kind !== "proposed")
+          : (existing?.states ?? []);
+    const nextProposal =
+      input.proposal !== undefined
+        ? input.proposal
+        : contentChanged
+          ? null
+          : (existing?.proposal ?? null);
+    const nextDecision = contentChanged ? null : (existing?.decision ?? null);
+
     const screen: Screen = {
       id,
       boardId: board.id,
@@ -743,11 +781,14 @@ export class LiveboardStore {
       commit: input.commit ?? null,
       note: input.note ?? null,
       beat: input.beat ?? existing?.beat ?? null,
-      proposal: input.proposal !== undefined ? input.proposal : existing?.proposal ?? null,
+      proposal: nextProposal,
+      decision: nextDecision,
+      version: nextVersion,
+      history: nextHistory,
       position: input.position ?? null,
       image: input.image,
-      html: input.html !== undefined ? input.html : existing?.html ?? null,
-      states: input.states !== undefined ? [...input.states] : existing?.states ?? [],
+      html: nextHtml,
+      states: nextStates,
       captureSpec: input.captureSpec ?? null,
       capturedAt: input.capturedAt ?? now,
       createdAt: existing ? existing.createdAt : now,
@@ -873,6 +914,7 @@ export class LiveboardStore {
       readonly kind?: ScreenStateKind;
       readonly label: string;
       readonly description?: string | null;
+      readonly recommended?: boolean;
       readonly image?: ScreenImage | null;
       readonly html?: ScreenHtml | null;
       readonly targetScreenId?: string | null;
@@ -886,18 +928,31 @@ export class LiveboardStore {
     const label = input.label.trim();
     if (!label) throw new Error("State label is required.");
     const now = new Date().toISOString();
-    const existingList = [...(current.states ?? [])];
+    let existingList = [...(current.states ?? [])];
     const stateId = input.id?.trim() || makeId("stt");
     const prevIdx = existingList.findIndex(
       (s) => s.id === stateId || s.label.toLowerCase() === label.toLowerCase(),
     );
     const kind: ScreenStateKind =
       input.kind ?? (prevIdx >= 0 ? existingList[prevIdx]!.kind : undefined) ?? "state";
+    const resolvedId = prevIdx >= 0 ? existingList[prevIdx]!.id : stateId;
+    const isRecommended =
+      input.recommended !== undefined
+        ? Boolean(input.recommended)
+        : prevIdx >= 0
+          ? Boolean(existingList[prevIdx]!.recommended)
+          : false;
+    if (isRecommended) {
+      existingList = existingList.map((s) =>
+        s.id === resolvedId ? s : s.recommended ? { ...s, recommended: false } : s,
+      );
+    }
     const variant: ScreenStateVariant = {
-      id: prevIdx >= 0 ? existingList[prevIdx]!.id : stateId,
+      id: resolvedId,
       kind,
       label,
       description: input.description ?? null,
+      ...(isRecommended ? { recommended: true } : {}),
       image: input.image ?? null,
       html: input.html ?? null,
       targetScreenId: input.targetScreenId ?? null,
@@ -915,10 +970,55 @@ export class LiveboardStore {
           }
         : current.proposal ?? null;
 
+    let nextDecision = current.decision ?? null;
+    if (kind === "proposed") {
+      const prevRec = nextDecision?.recommendedStateId ?? null;
+      const nextRec = isRecommended ? resolvedId : prevRec;
+      nextDecision = {
+        status: nextDecision?.status === "picked" ? "picked" : "open",
+        pickedStateId: nextDecision?.status === "picked" ? nextDecision.pickedStateId : null,
+        recommendedStateId: nextRec,
+        updatedAt: now,
+      };
+    }
+
     const updated: Screen = {
       ...current,
       proposal: nextProposal,
+      decision: nextDecision,
       states: existingList,
+      updatedAt: now,
+    };
+    this.append({ kind: "screen", record: updated });
+    return updated;
+  }
+
+  setScreenDecision(screenId: string, pickedStateId: string | null): Screen {
+    const current = this.screens.get(screenId);
+    if (!current || current.deletedAt !== null) {
+      throw new Error(`Screen "${screenId}" not found.`);
+    }
+    const states = current.states ?? [];
+    if (
+      pickedStateId !== null &&
+      pickedStateId !== "current" &&
+      !states.some((s) => s.id === pickedStateId)
+    ) {
+      throw new Error(`State "${pickedStateId}" not found on screen "${screenId}".`);
+    }
+    const now = new Date().toISOString();
+    const recommendedStateId =
+      current.decision?.recommendedStateId ??
+      states.find((s) => s.kind === "proposed" && s.recommended)?.id ??
+      null;
+    const updated: Screen = {
+      ...current,
+      decision: {
+        status: pickedStateId ? "picked" : "open",
+        pickedStateId,
+        recommendedStateId,
+        updatedAt: now,
+      },
       updatedAt: now,
     };
     this.append({ kind: "screen", record: updated });

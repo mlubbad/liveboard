@@ -168,6 +168,7 @@ export interface LiveboardMcpBackend {
       readonly kind?: ScreenStateKind;
       readonly label: string;
       readonly description?: string | null;
+      readonly recommended?: boolean;
       readonly html?: string;
       readonly width?: number;
       readonly height?: number;
@@ -209,7 +210,8 @@ const MCP_INSTRUCTIONS = [
   "- Reuse the same sectionTitle when capturing related screens or consecutive storyboard beats so they stay grouped with connecting arrows.",
   "- Keep canvas labels short (1–4 words) so the screens speak for themselves: use crisp nouns for sectionTitle and title (e.g. 'Mobile', 'Checkout', 'Settings'), never sentences, status notes, or parenthetical commentary — put context in note or description instead.",
   "- Use liveboard_write_html for HTML mockups and interactive prototypes (renders a 2x snapshot on Canvas and live sandboxed HTML in Focus mode).",
-  "- Use liveboard_add_screen_state to attach clickable next-state action buttons (kind: 'state', e.g. 'Click Share', 'Card declined') OR before-vs-after proposed change diffs (kind: 'proposed') onto any PNG or HTML screen. Mark brand-new or retired screens/beats with proposalKind: 'addition' or 'removal'.",
+  "- Use liveboard_add_screen_state to attach clickable next-state action buttons (kind: 'state', e.g. 'Click Share', 'Card declined') OR before-vs-after proposed change diffs (kind: 'proposed') onto any PNG or HTML screen. When proposing multiple options/paths, ALWAYS mark one with recommended: true (Liveboard automatically puts the recommended or latest proposal in front, and records the human's pick in screen.decision.pickedStateId). Mark brand-new or retired screens/beats with proposalKind: 'addition' or 'removal'.",
+  "- Be proactive keeping the canvas current: as soon as you act on comments or feedback, immediately update the screen in place (pass id/recaptureScreenId — Liveboard auto-versions v1->v2->v3 and clears superseded proposals) and delete obsolete screens with liveboard_manage_pages({ action: 'delete_screen', screenId }) so the human always sees the latest state.",
   "- For Storyboards: capture real app UI (or HTML prototypes) for human steps (with terse 2–5 word transitionLabel values on arrows after beat 1) and use liveboard_manage_pages({ action: \"add_system_beat\" }) for automated backend steps.",
   "- For human feedback: call liveboard_list_annotations, then liveboard_get_annotation to see the full thread and cropped annotated PNG, fix the code, recapture in place with recaptureScreenId, and reply/resolve via liveboard_respond_annotation.",
   "- Visually verify important captures and HTML mockups with liveboard_get_screen_image when layout or styling matters.",
@@ -441,12 +443,30 @@ export function createLiveboardMcpServer(backend: LiveboardMcpBackend): McpServe
               width: sc.image.width,
               height: sc.image.height,
               isHtml: Boolean(sc.html),
+              version: sc.version ?? 1,
+              historyCount: sc.history?.length ?? 0,
               beat: sc.beat ?? null,
               proposal: sc.proposal ?? null,
+              decision: sc.decision
+                ? {
+                    status: sc.decision.status,
+                    pickedStateId: sc.decision.pickedStateId,
+                    pickedStateLabel:
+                      sc.decision.pickedStateId === "current"
+                        ? sc.stateLabel || "Current"
+                        : (sc.states ?? []).find((st) => st.id === sc.decision!.pickedStateId)
+                            ?.label ?? null,
+                    recommendedStateId: sc.decision.recommendedStateId,
+                    recommendedStateLabel:
+                      (sc.states ?? []).find((st) => st.id === sc.decision!.recommendedStateId)
+                        ?.label ?? null,
+                  }
+                : null,
               states: (sc.states ?? []).map((st) => ({
                 id: st.id,
                 kind: st.kind ?? "state",
                 label: st.label,
+                recommended: Boolean(st.recommended),
                 isHtml: Boolean(st.html),
                 targetScreenId: st.targetScreenId ?? null,
               })),
@@ -1031,8 +1051,14 @@ export function createLiveboardMcpServer(backend: LiveboardMcpBackend): McpServe
           .enum(["state", "proposed"])
           .default("state")
           .describe("'state' for normal interactive UI states; 'proposed' for before-vs-after proposed changes."),
-        label: z.string().min(1).describe("Short button label (e.g. 'Click Share', 'Proposed change', 'Simplified CTA')."),
+        label: z.string().min(1).describe("Short button label (e.g. 'Click Share', 'Path A', 'Simplified CTA')."),
         description: z.string().optional().describe("Short summary of this state or what changed in the proposal."),
+        recommended: z
+          .boolean()
+          .optional()
+          .describe(
+            "For kind: 'proposed', set true on the option you recommend (REQUIRED when proposing 2+ alternatives). Liveboard brings your recommended option to the front by default until the human picks another.",
+          ),
         url: z.string().url().optional().describe("Live http(s) URL to capture for this state."),
         steps: z.array(CaptureStepSchema).optional().describe("Optional Playwright steps to reach this state before screenshot."),
         html: z.string().optional().describe("Self-contained HTML document for this state."),
@@ -1075,6 +1101,7 @@ export function createLiveboardMcpServer(backend: LiveboardMcpBackend): McpServe
           kind: args.kind,
           label: args.label,
           description: args.description,
+          recommended: args.recommended,
           html: args.html,
           width: args.width,
           height: args.height,

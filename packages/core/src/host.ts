@@ -78,6 +78,8 @@ export interface LiveboardHost {
   deleteScreen?(screenId: string): Promise<Screen>;
   /** Restore a soft-deleted screen back onto its page/section. */
   restoreScreen?(screenId: string): Promise<Screen>;
+  /** Persist the human's preferred option/path for a screen (aligned with Plannotator Inbox decisions). */
+  pickScreenOption?(screenId: string, pickedStateId: string | null): Promise<Screen>;
   /** Inspect local agent MCP connection status (for the "Connect your agent" modal). */
   getAgentConnections?(): Promise<AgentConnectionsStatus>;
   /** One-click auto-install Liveboard MCP for a local agent harness. */

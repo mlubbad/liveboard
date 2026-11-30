@@ -19,10 +19,12 @@ import {
   IconNote,
   IconPlus,
   IconRefresh,
+  IconStarFill,
   IconX,
 } from "@pierre/icons";
 import {
   focusCamera,
+  resolveFrontStateId,
   type ActiveTool,
   type AgentHarnessId,
   type LiveboardHost,
@@ -96,7 +98,7 @@ export const FocusView = memo(function FocusView({
 }: {
   screen: Screen;
   screens: readonly Screen[];
-  activeStateId: string | null;
+  activeStateId?: string | null;
   initialCompareMode?: FocusCompareMode | null;
   annotations: readonly ScreenAnnotation[];
   activity: ScreenActivity | null;
@@ -127,10 +129,16 @@ export const FocusView = memo(function FocusView({
   const states = screen.states ?? EMPTY_STATES;
   const proposedStates = states.filter((s) => s.kind === "proposed");
   const regularStates = states.filter((s) => s.kind !== "proposed");
-  const activeVariant = activeStateId ? states.find((s) => s.id === activeStateId) ?? null : null;
+  const effectiveStateId =
+    activeStateId !== undefined ? activeStateId : resolveFrontStateId(screen);
+  const activeVariant = effectiveStateId
+    ? states.find((s) => s.id === effectiveStateId) ?? null
+    : null;
   const isProposedActive = Boolean(
     activeVariant && activeVariant.kind === "proposed" && activeVariant.image?.hash,
   );
+  const recommendedId =
+    screen.decision?.recommendedStateId ?? proposedStates.find((s) => s.recommended)?.id ?? null;
   const proposalKind: ProposalKind | null =
     screen.proposal?.kind ?? (proposedStates.length > 0 ? "change" : null);
 
@@ -387,6 +395,19 @@ export const FocusView = memo(function FocusView({
             <span className="lb-meta-mono">
               {frameWidth}×{frameHeight}
             </span>
+            {screen.version && screen.version > 1 && (
+              <span
+                className="lb-meta-mono lb-version-chip"
+                data-screen-version={screen.version}
+                title={
+                  screen.history?.length
+                    ? `Version ${screen.version} (${screen.history.length} prior ${screen.history.length === 1 ? "version" : "versions"} stored)`
+                    : `Version ${screen.version}`
+                }
+              >
+                v{screen.version}
+              </span>
+            )}
             {screen.commit && (
               <span className="lb-meta-mono" title={`Commit ${screen.commit}`}>
                 {screen.commit.slice(0, 7)}
@@ -780,6 +801,9 @@ export const FocusView = memo(function FocusView({
             </button>
             {proposedStates.map((st) => {
               const isActive = activeVariant?.id === st.id;
+              const isRecommended = st.id === recommendedId;
+              const isPicked =
+                screen.decision?.status === "picked" && screen.decision.pickedStateId === st.id;
               return (
                 <button
                   key={st.id}
@@ -787,12 +811,19 @@ export const FocusView = memo(function FocusView({
                   className={`lb-state-btn lb-state-btn-proposed ${isActive ? "lb-state-btn-proposed-active" : ""}`}
                   data-focus-state-btn={st.id}
                   data-state-kind="proposed"
+                  data-state-recommended={isRecommended ? "1" : undefined}
+                  data-state-picked={isPicked ? "1" : undefined}
                   title={st.description ?? st.label}
-                  onClick={() => onSelectState(isActive ? null : st.id, st.targetScreenId ?? null)}
+                  onClick={() => onSelectState(st.id, st.targetScreenId ?? null)}
                 >
                   <span className="lb-state-btn-main">
                     <IconDiffModified size={13} className="lb-state-btn-icon" />
                     <span className="lb-state-btn-label">{st.label}</span>
+                    {isRecommended && (
+                      <span className="lb-state-rec-star" title="Agent recommended">
+                        <IconStarFill size={10} />
+                      </span>
+                    )}
                   </span>
                   {isActive && <IconCheck size={12} className="lb-state-btn-check" />}
                 </button>

@@ -1152,13 +1152,27 @@ try {
     `/api/liveboard/screens/${scrUpgrade.id}/states`,
     {
       kind: "proposed",
-      label: "Proposed change",
+      label: "Path A · Annual toggle",
       description: "Removed legacy notice, added inline annual toggle, tightened Pro card",
+      recommended: true,
       html: proposedUpgradeHtml,
     },
   );
   const stProposed = scrUpgradeWithDiff.states.find((s) => s.kind === "proposed");
   assert.ok(stProposed, "Proposed state must be attached");
+  const { screen: scrUpgradeWithPathB } = await api(
+    liveboard.url,
+    "POST",
+    `/api/liveboard/screens/${scrUpgrade.id}/states`,
+    {
+      kind: "proposed",
+      label: "Path B · Compact cards",
+      description: "Compact single-row pricing cards",
+      html: proposedUpgradeHtml.replace("Upgrade to Pro", "Go Pro Today"),
+    },
+  );
+  const stPathB = scrUpgradeWithPathB.states.find((s) => s.label.startsWith("Path B"));
+  assert.ok(stPathB, "Second proposed option must be attached");
   await api(liveboard.url, "POST", `/api/liveboard/screens/${scrUpgrade.id}/states`, {
     kind: "state",
     label: "Annual toggle",
@@ -1201,9 +1215,41 @@ try {
   await page.locator(`[data-artboard="${scrRemoved.id}"] [data-proposal-badge="removal"]`).waitFor({ state: "visible" });
   await page.locator(`[data-compare-btn="${scrUpgrade.id}"]`).waitFor({ state: "visible" });
 
-  // Blink-swap to Proposed right inside Canvas dot-free stack and capture screenshot
+  // Recommended option (Path A) is ALREADY on the front of the Canvas automatically (not stale Before)!
+  const frontSrcInitial = await page
+    .locator(`[data-artboard-frame="${scrUpgrade.id}"] img`)
+    .getAttribute("src");
+  assert.ok(
+    frontSrcInitial?.includes(stProposed.image.hash),
+    "Canvas must automatically show the agent-recommended proposed option on the front",
+  );
+
+  // Select artboard -> verify recommended star on Path A, then pick Path B -> persists to server decision!
   await page.locator(`[data-artboard-frame="${scrUpgrade.id}"]`).click();
+  await page
+    .locator(`[data-state-rail="${scrUpgrade.id}"] [data-state-btn="${stProposed.id}"][data-state-recommended="1"]`)
+    .waitFor({ state: "visible" });
+  await page.locator(`[data-state-rail="${scrUpgrade.id}"] [data-state-btn="${stPathB.id}"]`).click();
+  await page
+    .locator(`[data-state-rail="${scrUpgrade.id}"] [data-state-btn="${stPathB.id}"][data-state-picked="1"]`)
+    .waitFor({ state: "visible", timeout: 4000 });
+  const frontSrcAfterPick = await page
+    .locator(`[data-artboard-frame="${scrUpgrade.id}"] img`)
+    .getAttribute("src");
+  assert.ok(
+    frontSrcAfterPick?.includes(stPathB.image.hash),
+    "Picking Path B must bring Path B to the front of the Canvas",
+  );
+  assert.equal(
+    liveboard.store.getScreen(scrUpgrade.id).decision?.pickedStateId,
+    stPathB.id,
+    "Server store must persist human's picked option",
+  );
+  // Switch back to Path A for Split compare screenshot (also exercises switching picks cleanly!)
   await page.locator(`[data-state-rail="${scrUpgrade.id}"] [data-state-btn="${stProposed.id}"]`).click();
+  await page
+    .locator(`[data-state-rail="${scrUpgrade.id}"] [data-state-btn="${stProposed.id}"][data-state-picked="1"]`)
+    .waitFor({ state: "visible", timeout: 4000 });
   await page.waitForTimeout(140);
   await page.screenshot({ path: join(shotsDir, "11-proposals-canvas.png") });
 

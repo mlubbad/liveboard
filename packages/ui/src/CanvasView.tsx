@@ -12,9 +12,11 @@ import {
   IconDiffModified,
   IconDiffSplit,
   IconRefresh,
+  IconStarFill,
 } from "@pierre/icons";
 import {
   fitCamera,
+  resolveFrontStateId,
   type ActiveTool,
   type AgentHarnessId,
   type BoardLayout,
@@ -92,7 +94,7 @@ const ArtboardCard = memo(function ArtboardCard({
 }: {
   item: ScreenLayout;
   beatNumber?: number | null;
-  activeStateId: string | null;
+  activeStateId?: string | null;
   annotations: readonly ScreenAnnotation[];
   activity: ScreenActivity | null;
   activeTool: ActiveTool;
@@ -114,13 +116,22 @@ const ArtboardCard = memo(function ArtboardCard({
   const states = screen.states ?? EMPTY_STATES;
   const proposedStates = states.filter((s) => s.kind === "proposed");
   const regularStates = states.filter((s) => s.kind !== "proposed");
-  const firstProposed = proposedStates[0] ?? null;
+  const frontStateId = resolveFrontStateId(screen);
+  const effectiveStateId = activeStateId !== undefined ? activeStateId : frontStateId;
+  const activeVariant = effectiveStateId ? states.find((s) => s.id === effectiveStateId) ?? null : null;
+  const compareTargetProposed =
+    (activeVariant?.kind === "proposed" ? activeVariant : null) ??
+    (frontStateId ? proposedStates.find((s) => s.id === frontStateId) ?? null : null) ??
+    proposedStates[proposedStates.length - 1] ??
+    null;
   const proposalKind: ProposalKind | null =
     screen.proposal?.kind ?? (proposedStates.length > 0 ? "change" : null);
-  const activeVariant = activeStateId ? states.find((s) => s.id === activeStateId) ?? null : null;
   const displayHash = activeVariant?.image?.hash ?? screen.image.hash;
   const assetUrl = displayHash ? host.assetUrl(displayHash) : "";
   const isHtml = Boolean(activeVariant?.html ?? screen.html);
+  const hasManualPreviewState = Boolean(activeStateId !== undefined && activeVariant && activeVariant.kind !== "proposed");
+  const recommendedId =
+    screen.decision?.recommendedStateId ?? proposedStates.find((s) => s.recommended)?.id ?? null;
   const rawMetaBadge =
     activeVariant?.kind === "proposed"
       ? null
@@ -250,8 +261,8 @@ const ArtboardCard = memo(function ArtboardCard({
           )}
           {metaBadge && <span className="lb-artboard-pill">{metaBadge}</span>}
         </div>
-        <div className={`lb-artboard-actions ${firstProposed ? "lb-artboard-actions-visible" : ""}`}>
-          {firstProposed && (
+        <div className={`lb-artboard-actions ${compareTargetProposed ? "lb-artboard-actions-visible" : ""}`}>
+          {compareTargetProposed && (
             <button
               type="button"
               className="lb-chip-btn lb-compare-btn"
@@ -260,7 +271,7 @@ const ArtboardCard = memo(function ArtboardCard({
               title="Compare before and after"
               onClick={(e) => {
                 e.stopPropagation();
-                onCompareProposed(screen.id, firstProposed.id);
+                onCompareProposed(screen.id, compareTargetProposed.id);
               }}
             >
               <IconDiffSplit size={12} />
@@ -349,7 +360,7 @@ const ArtboardCard = memo(function ArtboardCard({
         <div
           className="lb-state-rail"
           data-state-rail={screen.id}
-          data-has-active-state={activeVariant ? "1" : undefined}
+          data-has-active-state={hasManualPreviewState ? "1" : undefined}
           onPointerDown={(e) => e.stopPropagation()}
           onClick={(e) => e.stopPropagation()}
         >
@@ -372,6 +383,9 @@ const ArtboardCard = memo(function ArtboardCard({
           </button>
           {proposedStates.map((st) => {
             const isActive = activeVariant?.id === st.id;
+            const isRecommended = st.id === recommendedId;
+            const isPicked =
+              screen.decision?.status === "picked" && screen.decision.pickedStateId === st.id;
             return (
               <button
                 key={st.id}
@@ -379,14 +393,21 @@ const ArtboardCard = memo(function ArtboardCard({
                 className={`lb-state-btn lb-state-btn-proposed ${isActive ? "lb-state-btn-proposed-active" : ""}`}
                 data-state-btn={st.id}
                 data-state-kind="proposed"
+                data-state-recommended={isRecommended ? "1" : undefined}
+                data-state-picked={isPicked ? "1" : undefined}
                 title={st.description ?? st.label}
                 onClick={() =>
-                  onSelectState(screen.id, isActive ? null : st.id, st.targetScreenId ?? null)
+                  onSelectState(screen.id, st.id, st.targetScreenId ?? null)
                 }
               >
                 <span className="lb-state-btn-main">
                   <IconDiffModified size={12} className="lb-state-btn-icon" />
                   <span className="lb-state-btn-label">{st.label}</span>
+                  {isRecommended && (
+                    <span className="lb-state-rec-star" title="Agent recommended">
+                      <IconStarFill size={10} />
+                    </span>
+                  )}
                 </span>
                 {isActive && <IconCheck size={12} className="lb-state-btn-check" />}
               </button>
@@ -936,7 +957,7 @@ export const CanvasView = memo(function CanvasView({
               key={item.screen.id}
               item={item}
               beatNumber={layout.isStoryboard ? idx + 1 : null}
-              activeStateId={activeStateByScreen[item.screen.id] ?? null}
+              activeStateId={activeStateByScreen[item.screen.id]}
               annotations={annotationsByScreen.get(item.screen.id) ?? EMPTY_ANNOTATIONS}
               activity={activityByScreen.get(item.screen.id) ?? null}
               activeTool={activeTool}

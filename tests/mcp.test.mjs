@@ -266,11 +266,49 @@ try {
     arguments: {
       screenId: htmlScreenId,
       kind: "proposed",
-      label: "Proposed change",
+      label: "Path A",
       description: "Opens simplified share dialog",
+      recommended: true,
       html: `<!doctype html><html><body style="margin:0;padding:32px;font-family:sans-serif;background:#111;color:#fff"><h2>Share dialog open</h2></body></html>`,
     },
   });
+  assert.equal(stateRes.isError, undefined);
+  const pathAId = stateRes.structuredContent.screen.states.find((s) => s.label === "Path A").id;
+  await modernClient.callTool({
+    name: LIVEBOARD_MCP_TOOLS.ADD_SCREEN_STATE,
+    arguments: {
+      screenId: htmlScreenId,
+      kind: "proposed",
+      label: "Path B",
+      description: "Inline share drawer",
+      html: `<!doctype html><html><body style="margin:0;padding:32px;font-family:sans-serif;background:#111;color:#fff"><h2>Inline drawer</h2></body></html>`,
+    },
+  });
+  // Board overview exposes recommended option & open decision, then updates when human picks Path B!
+  const boardWithDecision = await modernClient.callTool({
+    name: LIVEBOARD_MCP_TOOLS.GET_BOARD,
+    arguments: { boardId, pageId: pg2.id },
+  });
+  const htmlBoardScreen = boardWithDecision.structuredContent.sections
+    .flatMap((s) => s.screens)
+    .find((sc) => sc.id === htmlScreenId);
+  assert.equal(htmlBoardScreen.decision.status, "open");
+  assert.equal(htmlBoardScreen.decision.recommendedStateId, pathAId);
+  assert.equal(htmlBoardScreen.decision.recommendedStateLabel, "Path A");
+
+  // Human picks Path B -> agent reads back picked decision!
+  const pathBId = htmlBoardScreen.states.find((s) => s.label === "Path B").id;
+  liveboard.store.setScreenDecision(htmlScreenId, pathBId);
+  const boardAfterPick = await modernClient.callTool({
+    name: LIVEBOARD_MCP_TOOLS.GET_BOARD,
+    arguments: { boardId, pageId: pg2.id },
+  });
+  const pickedScreen = boardAfterPick.structuredContent.sections
+    .flatMap((s) => s.screens)
+    .find((sc) => sc.id === htmlScreenId);
+  assert.equal(pickedScreen.decision.status, "picked");
+  assert.equal(pickedScreen.decision.pickedStateId, pathBId);
+  assert.equal(pickedScreen.decision.pickedStateLabel, "Path B");
   assert.equal(stateRes.isError, undefined);
   assert.equal(stateRes.structuredContent.screen.states.length, 1);
   assert.equal(stateRes.structuredContent.screen.states[0].kind, "proposed");
@@ -285,9 +323,9 @@ try {
     },
   });
   assert.equal(jumpStateRes.isError, undefined);
-  assert.equal(jumpStateRes.structuredContent.screen.states.length, 2);
+  assert.equal(jumpStateRes.structuredContent.screen.states.length, 3);
 
-  // Confirm liveboard_get_board reports isHtml, proposal, and state kinds on the HTML screen
+  // Confirm liveboard_get_board reports isHtml, proposal, decision, and state kinds on the HTML screen
   const boardSummaryRes = await modernClient.callTool({
     name: LIVEBOARD_MCP_TOOLS.GET_BOARD,
     arguments: { boardId, pageId: pg2.id },
@@ -297,10 +335,29 @@ try {
     .find((s) => s.id === htmlScreenId);
   assert.equal(protoEntry.isHtml, true);
   assert.equal(protoEntry.proposal.kind, "change");
-  assert.equal(protoEntry.states.length, 2);
-  assert.equal(protoEntry.states[0].label, "Proposed change");
+  assert.equal(protoEntry.states.length, 3);
+  assert.equal(protoEntry.states[0].label, "Path A");
+  assert.equal(protoEntry.states[0].recommended, true);
   assert.equal(protoEntry.states[0].kind, "proposed");
-  assert.equal(protoEntry.states[1].targetScreenId, screenId);
+
+  // Updating base HTML in place bumps version v1 -> v2, keeps history, clears superseded proposals, keeps normal states
+  await modernClient.callTool({
+    name: LIVEBOARD_MCP_TOOLS.WRITE_HTML,
+    arguments: {
+      boardId,
+      screenId: htmlScreenId,
+      pageId: pg2.id,
+      sectionTitle: "Prototypes",
+      title: "Share Flow Mockup",
+      html: `<!doctype html><html><body style="margin:0;padding:32px;font-family:sans-serif"><h1>Share Flow v2</h1></body></html>`,
+    },
+  });
+  const afterV2 = liveboard.store.getScreen(htmlScreenId);
+  assert.equal(afterV2.version, 2, "Updating HTML in place must bump screen version to v2");
+  assert.equal(afterV2.history.length, 1, "Prior version snapshot must be stored in history");
+  assert.equal(afterV2.states.filter((s) => s.kind === "proposed").length, 0, "Superseded proposals must clear on v2 update");
+  assert.equal(afterV2.states.filter((s) => s.kind !== "proposed").length, 1, "Regular UI states must be preserved");
+  assert.equal(protoEntry.states[2].targetScreenId, screenId);
 
   // View full screen image
   const imgRes = await modernClient.callTool({
