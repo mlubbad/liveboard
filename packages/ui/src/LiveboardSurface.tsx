@@ -526,11 +526,13 @@ export function LiveboardSurface({
           unreadReplyCount: 0,
           unreadBySection: new Map<string, number>(),
           proposalCount: 0,
+          proposalsBySection: new Map<string, number>(),
         };
       }
       const sections = orderedSectionsForPage(snapshot, page.id);
       const sectionIds = new Set(sections.map((s) => s.id));
       const unreadBySection = new Map<string, number>();
+      const proposalsBySection = new Map<string, number>();
       let screenCount = 0;
       let openAnnotationCount = 0;
       let unreadReplyCount = 0;
@@ -540,6 +542,7 @@ export function LiveboardSurface({
         screenCount += 1;
         if (sc.proposal || (sc.states ?? []).some((st) => st.kind === "proposed")) {
           proposalCount += 1;
+          proposalsBySection.set(sc.sectionId, (proposalsBySection.get(sc.sectionId) ?? 0) + 1);
         }
         const anns = annotationsByScreen.get(sc.id);
         if (anns) {
@@ -560,6 +563,7 @@ export function LiveboardSurface({
         unreadReplyCount,
         unreadBySection,
         proposalCount,
+        proposalsBySection,
       };
     });
   }, [annotationsByScreen, pages, snapshot, unreadAnnotationIds]);

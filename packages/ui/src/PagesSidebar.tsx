@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import {
   IconCheck,
   IconComment,
+  IconCommentFill,
   IconFileText,
   IconGear,
   IconMap,
@@ -35,6 +36,7 @@ export interface PageNavEntry {
   readonly unreadReplyCount: number;
   readonly unreadBySection: ReadonlyMap<string, number>;
   readonly proposalCount: number;
+  readonly proposalsBySection: ReadonlyMap<string, number>;
 }
 
 /** Explicit inline page-creation form state — never inferred from booleans. */
@@ -386,9 +388,9 @@ export function PagesSidebar({
                     <span
                       className="lb-sidebar-unread-pill"
                       data-page-unread={entry.page.id}
-                      title={`${entry.unreadReplyCount} unseen agent ${entry.unreadReplyCount === 1 ? "reply" : "replies"}`}
+                      title={`${entry.unreadReplyCount} unread agent ${entry.unreadReplyCount === 1 ? "reply" : "replies"}`}
                     >
-                      <span className="lb-sidebar-unread-dot" aria-hidden="true" />
+                      <IconCommentFill size={10} />
                       <span>{entry.unreadReplyCount}</span>
                     </span>
                   ) : (
@@ -416,6 +418,7 @@ export function PagesSidebar({
                   {entry.sections.map((sec) => {
                     const isSecActive = sec.id === activeSectionId;
                     const secUnread = entry.unreadBySection.get(sec.id) ?? 0;
+                    const secProposals = entry.proposalsBySection.get(sec.id) ?? 0;
                     return (
                       <button
                         key={sec.id}
@@ -428,13 +431,28 @@ export function PagesSidebar({
                       >
                         <span className="lb-sidebar-sub-dot" aria-hidden="true" />
                         <span className="lb-sidebar-sub-title">{sec.title}</span>
-                        {secUnread > 0 && (
-                          <span
-                            className="lb-sidebar-sub-unread"
-                            data-section-unread={sec.id}
-                            title={`${secUnread} unseen agent ${secUnread === 1 ? "reply" : "replies"}`}
-                          >
-                            {secUnread}
+                        {(secProposals > 0 || secUnread > 0) && (
+                          <span className="lb-sidebar-sub-meta">
+                            {secProposals > 0 && (
+                              <span
+                                className="lb-sidebar-diff-count"
+                                data-section-proposal-count={sec.id}
+                                title={`${secProposals} proposed ${secProposals === 1 ? "change" : "changes"}`}
+                              >
+                                <IconSymbolDiffstat size={11} />
+                                <span>{secProposals}</span>
+                              </span>
+                            )}
+                            {secUnread > 0 && (
+                              <span
+                                className="lb-sidebar-unread-pill"
+                                data-section-unread={sec.id}
+                                title={`${secUnread} unread agent ${secUnread === 1 ? "reply" : "replies"}`}
+                              >
+                                <IconCommentFill size={10} />
+                                <span>{secUnread}</span>
+                              </span>
+                            )}
                           </span>
                         )}
                       </button>
@@ -595,7 +613,7 @@ export function PagesSidebar({
                           data-page-unread={entry.page.id}
                           title={`${entry.unreadReplyCount} unseen agent ${entry.unreadReplyCount === 1 ? "reply" : "replies"}`}
                         >
-                          <span className="lb-sidebar-unread-dot" aria-hidden="true" />
+                          <IconCommentFill size={10} />
                           <span>{entry.unreadReplyCount}</span>
                         </span>
                       ) : (
@@ -625,6 +643,7 @@ export function PagesSidebar({
                   {entry.sections.map((sec) => {
                     const isSecActive = sec.id === activeSectionId;
                     const secUnread = entry.unreadBySection.get(sec.id) ?? 0;
+                    const secProposals = entry.proposalsBySection.get(sec.id) ?? 0;
                     return (
                       <button
                         key={sec.id}
@@ -637,13 +656,28 @@ export function PagesSidebar({
                       >
                         <span className="lb-sidebar-sub-dot" aria-hidden="true" />
                         <span className="lb-sidebar-sub-title">{sec.title}</span>
-                        {secUnread > 0 && (
-                          <span
-                            className="lb-sidebar-sub-unread"
-                            data-section-unread={sec.id}
-                            title={`${secUnread} unseen agent ${secUnread === 1 ? "reply" : "replies"}`}
-                          >
-                            {secUnread}
+                        {(secProposals > 0 || secUnread > 0) && (
+                          <span className="lb-sidebar-sub-meta">
+                            {secProposals > 0 && (
+                              <span
+                                className="lb-sidebar-diff-count"
+                                data-section-proposal-count={sec.id}
+                                title={`${secProposals} proposed ${secProposals === 1 ? "change" : "changes"}`}
+                              >
+                                <IconSymbolDiffstat size={11} />
+                                <span>{secProposals}</span>
+                              </span>
+                            )}
+                            {secUnread > 0 && (
+                              <span
+                                className="lb-sidebar-unread-pill"
+                                data-section-unread={sec.id}
+                                title={`${secUnread} unread agent ${secUnread === 1 ? "reply" : "replies"}`}
+                              >
+                                <IconCommentFill size={10} />
+                                <span>{secUnread}</span>
+                              </span>
+                            )}
                           </span>
                         )}
                       </button>

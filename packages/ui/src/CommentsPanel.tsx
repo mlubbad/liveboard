@@ -3,7 +3,7 @@
 // Strictly host-neutral.
 
 import { memo, useMemo, useState } from "react";
-import { IconCheckCheck, IconCheckCircle, IconComment, IconX } from "@pierre/icons";
+import { IconCheckCheck, IconCheckCircle, IconComment, IconCommentFill, IconX } from "@pierre/icons";
 import type { AgentHarnessId, ScreenAnnotation } from "@liveboard/core";
 import {
   AgentIcon,
@@ -88,8 +88,12 @@ export const CommentsPanel = memo(function CommentsPanel({
         <div className="lb-comments-head-title">
           <span>Comments</span>
           {counts.unread > 0 && (
-            <span className="lb-comments-unread-badge" data-comments-unread-total="">
-              <span className="lb-comment-unread-dot" aria-hidden="true" />
+            <span
+              className="lb-comments-unread-badge"
+              data-comments-unread-total=""
+              title={`${counts.unread} unread agent ${counts.unread === 1 ? "reply" : "replies"}`}
+            >
+              <IconCommentFill size={10} />
               <span>{counts.unread}</span>
             </span>
           )}
