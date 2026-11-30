@@ -22,6 +22,7 @@ import {
 import {
   focusCamera,
   type ActiveTool,
+  type AgentHarnessId,
   type LiveboardHost,
   type ProposalKind,
   type Screen,
@@ -29,7 +30,7 @@ import {
   type ScreenAnnotation,
   type ScreenStateVariant,
 } from "@liveboard/core";
-import { AnnotationOverlay } from "./AnnotationOverlay";
+import { AnnotationOverlay, type OpenAnnotationRequest } from "./AnnotationOverlay";
 import { DigitalDotMatrixOverlay } from "./AgentWorkingOverlay";
 import { CameraController } from "./CameraController";
 
@@ -75,6 +76,10 @@ export const FocusView = memo(function FocusView({
   onStepScreen,
   onSelectState,
   onResetTool,
+  connectedAgents,
+  unreadAnnotationIds,
+  openAnnotationRequest,
+  onAnnotationViewed,
 }: {
   screen: Screen;
   screens: readonly Screen[];
@@ -90,6 +95,10 @@ export const FocusView = memo(function FocusView({
   onStepScreen: (screenId: string) => void;
   onSelectState: (stateId: string | null, targetScreenId?: string | null) => void;
   onResetTool: () => void;
+  connectedAgents?: readonly AgentHarnessId[];
+  unreadAnnotationIds?: ReadonlySet<string>;
+  openAnnotationRequest?: OpenAnnotationRequest | null;
+  onAnnotationViewed?: (annotationId: string) => void;
 }) {
   const stageRef = useRef<HTMLDivElement>(null);
   const worldRef = useRef<HTMLDivElement>(null);
@@ -600,6 +609,10 @@ export const FocusView = memo(function FocusView({
                 drawColor={drawColor}
                 showResolved={showResolved}
                 host={host}
+                connectedAgents={connectedAgents}
+                unreadAnnotationIds={unreadAnnotationIds}
+                openAnnotationRequest={openAnnotationRequest}
+                onAnnotationViewed={onAnnotationViewed}
               />
             </div>
           ) : isProposedActive && effectiveCompare === "side-by-side" ? (
@@ -692,6 +705,10 @@ export const FocusView = memo(function FocusView({
                 drawColor={drawColor}
                 showResolved={showResolved}
                 host={host}
+                connectedAgents={connectedAgents}
+                unreadAnnotationIds={unreadAnnotationIds}
+                openAnnotationRequest={openAnnotationRequest}
+                onAnnotationViewed={onAnnotationViewed}
               />
             </div>
           )}

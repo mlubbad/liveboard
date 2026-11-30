@@ -7,6 +7,21 @@ import { createStandaloneHost } from "./host";
 
 const THEME_STORAGE_KEY = "liveboard-theme";
 const SHORTCUTS_STORAGE_KEY = "liveboard-show-shortcuts";
+const SEEN_ANNOTATIONS_STORAGE_KEY = "liveboard-seen-annotations";
+
+function initialSeenAnnotations(): Readonly<Record<string, string>> {
+  try {
+    const raw = window.localStorage.getItem(SEEN_ANNOTATIONS_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+      return parsed as Record<string, string>;
+    }
+  } catch {
+    // ignore storage refusal
+  }
+  return {};
+}
 
 function initialTheme(): ThemeMode {
   try {
@@ -36,6 +51,8 @@ function App() {
   const host = useMemo(() => createStandaloneHost(), []);
   const [theme, setTheme] = useState<ThemeMode>(initialTheme);
   const [showShortcuts, setShowShortcuts] = useState<boolean>(initialShowShortcuts);
+  const [seenAnnotations, setSeenAnnotations] =
+    useState<Readonly<Record<string, string>>>(initialSeenAnnotations);
   const [boardId, setBoardId] = useState<string | null>(initialBoardId);
 
   const handleThemeChange = useCallback((next: ThemeMode) => {
@@ -51,6 +68,15 @@ function App() {
     setShowShortcuts(next);
     try {
       window.localStorage.setItem(SHORTCUTS_STORAGE_KEY, next ? "1" : "0");
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  const handleSeenAnnotationsChange = useCallback((next: Readonly<Record<string, string>>) => {
+    setSeenAnnotations(next);
+    try {
+      window.localStorage.setItem(SEEN_ANNOTATIONS_STORAGE_KEY, JSON.stringify(next));
     } catch {
       // ignore
     }
@@ -72,6 +98,8 @@ function App() {
       onThemeChange={handleThemeChange}
       showShortcuts={showShortcuts}
       onShowShortcutsChange={handleShowShortcutsChange}
+      seenAnnotations={seenAnnotations}
+      onSeenAnnotationsChange={handleSeenAnnotationsChange}
     />
   );
 }

@@ -30,6 +30,8 @@ export interface PageNavEntry {
   readonly sections: readonly Section[];
   readonly screenCount: number;
   readonly openAnnotationCount: number;
+  readonly unreadReplyCount: number;
+  readonly unreadBySection: ReadonlyMap<string, number>;
   readonly proposalCount: number;
 }
 
@@ -376,14 +378,25 @@ export function PagesSidebar({
                       {entry.proposalCount} {entry.proposalCount === 1 ? "diff" : "diffs"}
                     </span>
                   )}
-                  {entry.openAnnotationCount > 0 && (
+                  {entry.unreadReplyCount > 0 ? (
                     <span
-                      className="lb-sidebar-anno-pill"
-                      title={`${entry.openAnnotationCount} open ${entry.openAnnotationCount === 1 ? "comment" : "comments"}`}
+                      className="lb-sidebar-unread-pill"
+                      data-page-unread={entry.page.id}
+                      title={`${entry.unreadReplyCount} unseen agent ${entry.unreadReplyCount === 1 ? "reply" : "replies"}`}
                     >
-                      <MessageCircle size={10} />
-                      <span>{entry.openAnnotationCount}</span>
+                      <span className="lb-sidebar-unread-dot" aria-hidden="true" />
+                      <span>{entry.unreadReplyCount}</span>
                     </span>
+                  ) : (
+                    entry.openAnnotationCount > 0 && (
+                      <span
+                        className="lb-sidebar-anno-pill"
+                        title={`${entry.openAnnotationCount} open ${entry.openAnnotationCount === 1 ? "comment" : "comments"}`}
+                      >
+                        <MessageCircle size={10} />
+                        <span>{entry.openAnnotationCount}</span>
+                      </span>
+                    )
                   )}
                   <span className="lb-sidebar-count">{entry.screenCount}</span>
                   {isActive && (
@@ -396,6 +409,7 @@ export function PagesSidebar({
                 <div className="lb-sidebar-subsections">
                   {entry.sections.map((sec) => {
                     const isSecActive = sec.id === activeSectionId;
+                    const secUnread = entry.unreadBySection.get(sec.id) ?? 0;
                     return (
                       <button
                         key={sec.id}
@@ -408,6 +422,15 @@ export function PagesSidebar({
                       >
                         <span className="lb-sidebar-sub-dot" aria-hidden="true" />
                         <span className="lb-sidebar-sub-title">{sec.title}</span>
+                        {secUnread > 0 && (
+                          <span
+                            className="lb-sidebar-sub-unread"
+                            data-section-unread={sec.id}
+                            title={`${secUnread} unseen agent ${secUnread === 1 ? "reply" : "replies"}`}
+                          >
+                            {secUnread}
+                          </span>
+                        )}
                       </button>
                     );
                   })}
@@ -556,14 +579,25 @@ export function PagesSidebar({
                       {entry.proposalCount} {entry.proposalCount === 1 ? "diff" : "diffs"}
                     </span>
                   )}
-                  {entry.openAnnotationCount > 0 && (
+                      {entry.unreadReplyCount > 0 ? (
                         <span
-                          className="lb-sidebar-anno-pill"
-                          title={`${entry.openAnnotationCount} open ${entry.openAnnotationCount === 1 ? "comment" : "comments"}`}
+                          className="lb-sidebar-unread-pill"
+                          data-page-unread={entry.page.id}
+                          title={`${entry.unreadReplyCount} unseen agent ${entry.unreadReplyCount === 1 ? "reply" : "replies"}`}
                         >
-                          <MessageCircle size={10} />
-                          <span>{entry.openAnnotationCount}</span>
+                          <span className="lb-sidebar-unread-dot" aria-hidden="true" />
+                          <span>{entry.unreadReplyCount}</span>
                         </span>
+                      ) : (
+                        entry.openAnnotationCount > 0 && (
+                          <span
+                            className="lb-sidebar-anno-pill"
+                            title={`${entry.openAnnotationCount} open ${entry.openAnnotationCount === 1 ? "comment" : "comments"}`}
+                          >
+                            <MessageCircle size={10} />
+                            <span>{entry.openAnnotationCount}</span>
+                          </span>
+                        )
                       )}
                       <span className="lb-sidebar-count">{entry.screenCount}</span>
                     </>
@@ -578,6 +612,7 @@ export function PagesSidebar({
                 <div className="lb-sidebar-subsections">
                   {entry.sections.map((sec) => {
                     const isSecActive = sec.id === activeSectionId;
+                    const secUnread = entry.unreadBySection.get(sec.id) ?? 0;
                     return (
                       <button
                         key={sec.id}
@@ -590,6 +625,15 @@ export function PagesSidebar({
                       >
                         <span className="lb-sidebar-sub-dot" aria-hidden="true" />
                         <span className="lb-sidebar-sub-title">{sec.title}</span>
+                        {secUnread > 0 && (
+                          <span
+                            className="lb-sidebar-sub-unread"
+                            data-section-unread={sec.id}
+                            title={`${secUnread} unseen agent ${secUnread === 1 ? "reply" : "replies"}`}
+                          >
+                            {secUnread}
+                          </span>
+                        )}
                       </button>
                     );
                   })}

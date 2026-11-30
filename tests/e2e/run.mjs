@@ -1352,10 +1352,54 @@ try {
   await page.locator(`[data-artboard="${scrSlow.id}"]`).waitFor({ state: "hidden", timeout: 4000 });
 
   assert.deepEqual(pageErrors, [], `Unexpected page errors: ${pageErrors.join("; ")}`);
-  console.log("PASS 18/18: Cross-page HUD jump, Ghost Working Artboard, Digital Dot-Matrix overlay, and delete pulse verified");
+  console.log("PASS 18/19: Cross-page HUD jump, Ghost Working Artboard, Digital Dot-Matrix overlay, and delete pulse verified");
+
+  // 19. Agent replies with agent icons, left-sidebar unread badges, and right-side Comments panel jump-to-bubble
+  // Right now we are on pageProto ("4 Interactive prototypes") in Light mode; switch to Dark mode.
+  await page.locator("[data-theme-toggle]").click();
+  await page.waitForTimeout(160);
+
+  // Have Claude reply on an open annotation living on Page 1 (pageMain) while user is on Page 4!
+  const annsNow = await api(liveboard.url, "GET", `/api/liveboard/boards/${board.id}/annotations?status=open`);
+  const annOnMain = annsNow.annotations.find((a) => a.screenId === scrPlan.id);
+  assert.ok(annOnMain, "Expected an open annotation on Launch Plan (Page 1)");
+  await api(liveboard.url, "POST", `/api/liveboard/annotations/${annOnMain.id}/replies`, {
+    author: "Claude",
+    body: "Updated the spacing above the Share button to 16px and verified both light & dark themes.",
+  });
+
+  // Left sidebar lights up Page 1 with unread badge AND top-right HUD comments toggle shows unread count live over SSE!
+  await page.locator(`[data-page-unread="${pageMain.id}"]`).waitFor({ state: "visible", timeout: 4000 });
+  await page.locator("[data-hud-unread-count]").waitFor({ state: "visible", timeout: 4000 });
+
+  // Open the right-side Comments panel -> unread reply sits at the top with Claude's icon!
+  await page.locator("[data-comments-toggle]").click();
+  await page.locator("[data-comments-panel]").waitFor({ state: "visible" });
+  const unreadCard = page.locator(`[data-comment-item="${annOnMain.id}"][data-comment-unread="1"]`);
+  await unreadCard.waitFor({ state: "visible", timeout: 4000 });
+  await unreadCard.locator('[data-reply-agent-icon="claude"]').waitFor({ state: "visible" });
+  await page.waitForTimeout(220);
+  await page.screenshot({ path: join(shotsDir, "19-comments-panel-unread-dark.png") });
+
+  // Click the comment item -> switches to Page 1, glides to Launch Plan, opens that exact bubble with Claude's icon, and marks read!
+  await unreadCard.click();
+  await page.locator(`[data-bubble-card="${annOnMain.id}"]`).waitFor({ state: "visible", timeout: 4000 });
+  await page
+    .locator(`[data-bubble-card="${annOnMain.id}"] [data-reply-agent-icon="claude"]`)
+    .waitFor({ state: "visible" });
+  await page.waitForTimeout(340);
+  assert.equal(
+    await page.locator(`[data-page-unread="${pageMain.id}"]`).count(),
+    0,
+    "Opening the unread agent reply must clear Page 1's unread sidebar badge",
+  );
+  await page.screenshot({ path: join(shotsDir, "20-comments-jumped-bubble-dark.png") });
+
+  assert.deepEqual(pageErrors, [], `Unexpected page errors: ${pageErrors.join("; ")}`);
+  console.log("PASS 19/19: Right-side Comments panel, Claude reply icon, sidebar unread badge, and cross-page jump-to-bubble verified");
 
   await context.close();
-  console.log(`\nALL 18/18 E2E CHECKS PASSED. Screenshots written to ${shotsDir}`);
+  console.log(`\nALL 19/19 E2E CHECKS PASSED. Screenshots written to ${shotsDir}`);
 } finally {
   await browser.close();
   await liveboard.close();

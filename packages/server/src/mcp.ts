@@ -1271,7 +1271,12 @@ export function createLiveboardMcpServer(backend: LiveboardMcpBackend): McpServe
       inputSchema: z.object({
         annotationId: z.string().min(1).describe("Annotation ID to reply to or update."),
         reply: z.string().optional().describe("Reply text to post inside the comment bubble."),
-        author: z.string().optional().describe("Display name for the reply author (default 'Agent')."),
+        author: z
+          .string()
+          .optional()
+          .describe(
+            "Display name for the reply author — pass your agent name (e.g. 'Claude', 'Codex', 'Cursor') so Liveboard displays your agent icon.",
+          ),
         status: z.enum(["open", "resolved"]).optional().describe("Optionally set status to 'resolved' or 'open'."),
       }),
       annotations: {

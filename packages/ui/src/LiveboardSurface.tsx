@@ -9,6 +9,7 @@ import {
   ChevronRight,
   Copy,
   Maximize,
+  MessageSquare,
   Minus,
   Moon,
   PanelLeftOpen,
@@ -38,8 +39,10 @@ import {
   type ViewMode,
 } from "@liveboard/core";
 import { allOrderedScreens, CanvasView, type CanvasHandle } from "./CanvasView";
-import { AgentIcon } from "./AgentIcons";
+import { AgentIcon, isAnnotationUnread, latestAgentActivityAt } from "./AgentIcons";
 import { AgentMatrixGlyph } from "./AgentWorkingOverlay";
+import type { OpenAnnotationRequest } from "./AnnotationOverlay";
+import { CommentsPanel, type CommentFeedItem } from "./CommentsPanel";
 import { ConnectAgentsModal } from "./ConnectAgentsModal";
 import { FocusView, type FocusCompareMode } from "./FocusView";
 import { PagesSidebar, type PageNavEntry } from "./PagesSidebar";
@@ -142,6 +145,8 @@ export interface LiveboardSurfaceProps {
   readonly onThemeChange?: (next: ThemeMode) => void;
   readonly showShortcuts?: boolean;
   readonly onShowShortcutsChange?: (next: boolean) => void;
+  readonly seenAnnotations?: Readonly<Record<string, string>>;
+  readonly onSeenAnnotationsChange?: (next: Readonly<Record<string, string>>) => void;
 }
 
 export function LiveboardSurface({
@@ -152,6 +157,8 @@ export function LiveboardSurface({
   onThemeChange,
   showShortcuts: controlledShowShortcuts,
   onShowShortcutsChange,
+  seenAnnotations: controlledSeenAnnotations,
+  onSeenAnnotationsChange,
 }: LiveboardSurfaceProps) {
   const [loadState, setLoadState] = useState<LoadState>({ kind: "loading" });
   const [activeBoardId, setActiveBoardId] = useState<string | null>(boardId ?? null);
@@ -174,10 +181,32 @@ export function LiveboardSurface({
   >({});
   const [focusCompareMode, setFocusCompareMode] = useState<FocusCompareMode | null>(null);
   const [internalShowShortcuts, setInternalShowShortcuts] = useState(true);
+  const [internalSeenAnnotations, setInternalSeenAnnotations] = useState<
+    Readonly<Record<string, string>>
+  >({});
+  const [commentsOpen, setCommentsOpen] = useState(false);
+  const [openAnnotationRequest, setOpenAnnotationRequest] =
+    useState<OpenAnnotationRequest | null>(null);
+  const openAnnoNonceRef = useRef(0);
+  const pendingJumpScreenRef = useRef<string | null>(null);
   const [hudSettingsOpen, setHudSettingsOpen] = useState(false);
   const hudSettingsRef = useRef<HTMLDivElement | null>(null);
 
   const showShortcuts = controlledShowShortcuts ?? internalShowShortcuts;
+  const seenAnnotations = controlledSeenAnnotations ?? internalSeenAnnotations;
+  const seenAnnotationsRef = useRef(seenAnnotations);
+  seenAnnotationsRef.current = seenAnnotations;
+
+  const updateSeenAnnotations = useCallback(
+    (updater: (prev: Readonly<Record<string, string>>) => Readonly<Record<string, string>>) => {
+      const next = updater(seenAnnotationsRef.current);
+      if (next === seenAnnotationsRef.current) return;
+      seenAnnotationsRef.current = next;
+      setInternalSeenAnnotations(next);
+      onSeenAnnotationsChange?.(next);
+    },
+    [onSeenAnnotationsChange],
+  );
   const handleToggleShortcuts = useCallback(() => {
     const next = !showShortcuts;
     setInternalShowShortcuts(next);
@@ -439,17 +468,73 @@ export function LiveboardSurface({
     return map;
   }, [snapshot]);
 
+  const { unreadAnnotationIds, commentFeedItems } = useMemo(() => {
+    const unreadIds = new Set<string>();
+    const items: CommentFeedItem[] = [];
+    if (!snapshot) return { unreadAnnotationIds: unreadIds, commentFeedItems: items };
+
+    const activeScreensById = new Map(
+      snapshot.screens.filter((s) => s.deletedAt === null).map((s) => [s.id, s]),
+    );
+    const sectionMetaById = new Map<
+      string,
+      { pageId: string; pageTitle: string; sectionTitle: string }
+    >();
+    for (const page of pages) {
+      if (isDividerPage(page)) continue;
+      for (const sec of orderedSectionsForPage(snapshot, page.id)) {
+        sectionMetaById.set(sec.id, {
+          pageId: page.id,
+          pageTitle: page.title,
+          sectionTitle: sec.title,
+        });
+      }
+    }
+
+    for (const ann of snapshot.annotations) {
+      if (ann.deletedAt !== null) continue;
+      const sc = activeScreensById.get(ann.screenId);
+      if (!sc) continue;
+      const meta = sectionMetaById.get(sc.sectionId);
+      const unread = isAnnotationUnread(ann, seenAnnotations);
+      if (unread) unreadIds.add(ann.id);
+      items.push({
+        annotation: ann,
+        pageId: meta?.pageId ?? DEFAULT_PAGE_ID,
+        pageTitle: meta?.pageTitle ?? "Page 1",
+        sectionId: sc.sectionId,
+        sectionTitle: meta?.sectionTitle ?? "",
+        screenId: sc.id,
+        screenTitle: sc.title,
+        unread,
+      });
+    }
+    return { unreadAnnotationIds: unreadIds, commentFeedItems: items };
+  }, [pages, seenAnnotations, snapshot]);
+
+  const totalUnreadCount = unreadAnnotationIds.size;
+
   const pageNavEntries = useMemo<readonly PageNavEntry[]>(() => {
     if (!snapshot) return [];
     const activeScreens = snapshot.screens.filter((s) => s.deletedAt === null);
     return pages.map((page) => {
       if (isDividerPage(page)) {
-        return { page, sections: [], screenCount: 0, openAnnotationCount: 0, proposalCount: 0 };
+        return {
+          page,
+          sections: [],
+          screenCount: 0,
+          openAnnotationCount: 0,
+          unreadReplyCount: 0,
+          unreadBySection: new Map<string, number>(),
+          proposalCount: 0,
+        };
       }
       const sections = orderedSectionsForPage(snapshot, page.id);
       const sectionIds = new Set(sections.map((s) => s.id));
+      const unreadBySection = new Map<string, number>();
       let screenCount = 0;
       let openAnnotationCount = 0;
+      let unreadReplyCount = 0;
       let proposalCount = 0;
       for (const sc of activeScreens) {
         if (!sectionIds.has(sc.sectionId)) continue;
@@ -461,12 +546,105 @@ export function LiveboardSurface({
         if (anns) {
           for (const a of anns) {
             if (a.status === "open") openAnnotationCount += 1;
+            if (unreadAnnotationIds.has(a.id)) {
+              unreadReplyCount += 1;
+              unreadBySection.set(sc.sectionId, (unreadBySection.get(sc.sectionId) ?? 0) + 1);
+            }
           }
         }
       }
-      return { page, sections, screenCount, openAnnotationCount, proposalCount };
+      return {
+        page,
+        sections,
+        screenCount,
+        openAnnotationCount,
+        unreadReplyCount,
+        unreadBySection,
+        proposalCount,
+      };
     });
-  }, [annotationsByScreen, pages, snapshot]);
+  }, [annotationsByScreen, pages, snapshot, unreadAnnotationIds]);
+
+  const handleAnnotationViewed = useCallback(
+    (annotationId: string) => {
+      if (!snapshot) return;
+      const ann = snapshot.annotations.find((a) => a.id === annotationId && a.deletedAt === null);
+      if (!ann) return;
+      const latestAt = latestAgentActivityAt(ann);
+      if (!latestAt) return;
+      updateSeenAnnotations((prev) => {
+        if (prev[annotationId] && prev[annotationId] >= latestAt) return prev;
+        return { ...prev, [annotationId]: latestAt };
+      });
+    },
+    [snapshot, updateSeenAnnotations],
+  );
+
+  const handleMarkAllCommentsRead = useCallback(() => {
+    if (!snapshot) return;
+    updateSeenAnnotations((prev) => {
+      let changed = false;
+      const next: Record<string, string> = { ...prev };
+      for (const ann of snapshot.annotations) {
+        if (ann.deletedAt !== null) continue;
+        const latestAt = latestAgentActivityAt(ann);
+        if (latestAt && (!next[ann.id] || next[ann.id]! < latestAt)) {
+          next[ann.id] = latestAt;
+          changed = true;
+        }
+      }
+      return changed ? next : prev;
+    });
+  }, [snapshot, updateSeenAnnotations]);
+
+  // Execute deferred screen jump right after a cross-page switch mounts the target CanvasView.
+  useEffect(() => {
+    const pendingId = pendingJumpScreenRef.current;
+    if (!pendingId || !layout || viewMode.kind !== "canvas") return;
+    if (!layout.byScreenId.has(pendingId)) return;
+    pendingJumpScreenRef.current = null;
+    setSelectedScreenId(pendingId);
+    canvasHandleRef.current?.jumpToScreen(pendingId);
+  }, [layout, resolvedPageId, viewMode.kind]);
+
+  const handleJumpToComment = useCallback(
+    (item: CommentFeedItem) => {
+      handleAnnotationViewed(item.annotation.id);
+      if (item.annotation.status === "resolved") {
+        setShowResolved(true);
+      }
+      openAnnoNonceRef.current += 1;
+      setOpenAnnotationRequest({
+        annotationId: item.annotation.id,
+        nonce: openAnnoNonceRef.current,
+      });
+
+      if (viewMode.kind === "focus") {
+        if (item.pageId === resolvedPageId) {
+          setSelectedScreenId(item.screenId);
+          setViewMode((prev) =>
+            prev.kind === "focus" ? { ...prev, screenId: item.screenId } : prev,
+          );
+          return;
+        }
+        setFocusCompareMode(null);
+        setViewMode({ kind: "canvas" });
+      }
+
+      if (item.pageId !== resolvedPageId) {
+        pendingJumpScreenRef.current = item.screenId;
+        setRestoredCamera(null);
+        setActivePageId(item.pageId);
+        setActiveSectionId(item.sectionId);
+        setActiveBeatIndex(0);
+        setSelectedScreenId(item.screenId);
+      } else {
+        setSelectedScreenId(item.screenId);
+        canvasHandleRef.current?.jumpToScreen(item.screenId);
+      }
+    },
+    [handleAnnotationViewed, resolvedPageId, viewMode.kind],
+  );
 
   const { openCount, resolvedCount } = useMemo(() => {
     const screenIds =
@@ -980,6 +1158,31 @@ export function LiveboardSurface({
                       </div>
                     )}
 
+                    <button
+                      type="button"
+                      className={`lb-icon-btn lb-comments-toggle-btn ${commentsOpen ? "lb-icon-btn-active" : ""} ${totalUnreadCount > 0 ? "lb-comments-toggle-unread" : ""}`}
+                      data-comments-toggle=""
+                      aria-label={
+                        totalUnreadCount > 0
+                          ? `Comments (${totalUnreadCount} unread agent replies)`
+                          : "Comments"
+                      }
+                      aria-pressed={commentsOpen}
+                      title={
+                        totalUnreadCount > 0
+                          ? `Comments (${totalUnreadCount} new)`
+                          : "Comments panel"
+                      }
+                      onClick={() => setCommentsOpen((v) => !v)}
+                    >
+                      <MessageSquare size={14} />
+                      {totalUnreadCount > 0 && (
+                        <span className="lb-hud-unread-badge" data-hud-unread-count="">
+                          {totalUnreadCount}
+                        </span>
+                      )}
+                    </button>
+
                     {onThemeChange && (
                       <button
                         type="button"
@@ -1016,6 +1219,10 @@ export function LiveboardSurface({
                   onCompareProposed={handleCompareProposed}
                   onSelectScreenState={handleSelectScreenState}
                   onActiveSectionChange={setActiveSectionId}
+                  connectedAgents={connectedAgents}
+                  unreadAnnotationIds={unreadAnnotationIds}
+                  openAnnotationRequest={openAnnotationRequest}
+                  onAnnotationViewed={handleAnnotationViewed}
                 />
 
                 {orderedScreens.length === 0 && !hasGhostOnCurrentPage && (
@@ -1134,13 +1341,27 @@ export function LiveboardSurface({
                     drawColor={drawColor}
                     openCount={openCount}
                     resolvedCount={resolvedCount}
+                    unreadCount={totalUnreadCount}
+                    commentsOpen={commentsOpen}
                     showResolved={showResolved}
                     onSelectTool={setActiveTool}
                     onSelectColor={setDrawColor}
                     onToggleResolved={handleToggleResolved}
+                    onToggleComments={() => setCommentsOpen((v) => !v)}
                   />
                 )}
               </div>
+
+              {commentsOpen && (
+                <CommentsPanel
+                  items={commentFeedItems}
+                  activePageId={resolvedPageId}
+                  connectedAgents={connectedAgents}
+                  onJumpToComment={handleJumpToComment}
+                  onMarkAllRead={handleMarkAllCommentsRead}
+                  onClose={() => setCommentsOpen(false)}
+                />
+              )}
             </div>
           )}
 
@@ -1163,6 +1384,10 @@ export function LiveboardSurface({
                   handleSelectScreenState(focusedScreen.id, stateId, targetScreenId)
                 }
                 onResetTool={handleResetTool}
+                connectedAgents={connectedAgents}
+                unreadAnnotationIds={unreadAnnotationIds}
+                openAnnotationRequest={openAnnotationRequest}
+                onAnnotationViewed={handleAnnotationViewed}
               />
               {host.createAnnotation && (
                 <ToolPill
@@ -1170,10 +1395,13 @@ export function LiveboardSurface({
                   drawColor={drawColor}
                   openCount={openCount}
                   resolvedCount={resolvedCount}
+                  unreadCount={totalUnreadCount}
+                  commentsOpen={commentsOpen}
                   showResolved={showResolved}
                   onSelectTool={setActiveTool}
                   onSelectColor={setDrawColor}
                   onToggleResolved={handleToggleResolved}
+                  onToggleComments={() => setCommentsOpen((v) => !v)}
                 />
               )}
             </>

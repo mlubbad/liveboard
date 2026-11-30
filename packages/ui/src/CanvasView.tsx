@@ -6,6 +6,7 @@ import { ArrowUpRight, Check, ExternalLink, GitCompareArrows, Maximize2, Refresh
 import {
   fitCamera,
   type ActiveTool,
+  type AgentHarnessId,
   type BoardLayout,
   type Camera,
   type LiveboardHost,
@@ -17,7 +18,7 @@ import {
   type ScreenStateVariant,
   type SectionLayout,
 } from "@liveboard/core";
-import { AnnotationOverlay } from "./AnnotationOverlay";
+import { AnnotationOverlay, type OpenAnnotationRequest } from "./AnnotationOverlay";
 import { AgentMatrixGlyph, DigitalDotMatrixOverlay } from "./AgentWorkingOverlay";
 import { CameraController } from "./CameraController";
 
@@ -63,6 +64,10 @@ const ArtboardCard = memo(function ArtboardCard({
   onCompareProposed,
   onSelectState,
   onOpenExternal,
+  connectedAgents,
+  unreadAnnotationIds,
+  openAnnotationRequest,
+  onAnnotationViewed,
 }: {
   item: ScreenLayout;
   beatNumber?: number | null;
@@ -79,6 +84,10 @@ const ArtboardCard = memo(function ArtboardCard({
   onCompareProposed: (screenId: string, stateId: string) => void;
   onSelectState: (screenId: string, stateId: string | null, targetScreenId?: string | null) => void;
   onOpenExternal?: (url: string) => void;
+  connectedAgents?: readonly AgentHarnessId[];
+  unreadAnnotationIds?: ReadonlySet<string>;
+  openAnnotationRequest?: OpenAnnotationRequest | null;
+  onAnnotationViewed?: (annotationId: string) => void;
 }) {
   const { screen, rect } = item;
   const states = screen.states ?? EMPTY_STATES;
@@ -154,6 +163,10 @@ const ArtboardCard = memo(function ArtboardCard({
           showResolved={showResolved}
           host={host}
           scaledForCanvas
+          connectedAgents={connectedAgents}
+          unreadAnnotationIds={unreadAnnotationIds}
+          openAnnotationRequest={openAnnotationRequest}
+          onAnnotationViewed={onAnnotationViewed}
         />
       </div>
     );
@@ -385,6 +398,10 @@ const ArtboardCard = memo(function ArtboardCard({
         showResolved={showResolved}
         host={host}
         scaledForCanvas
+        connectedAgents={connectedAgents}
+        unreadAnnotationIds={unreadAnnotationIds}
+        openAnnotationRequest={openAnnotationRequest}
+        onAnnotationViewed={onAnnotationViewed}
       />
     </div>
   );
@@ -478,6 +495,10 @@ export const CanvasView = memo(function CanvasView({
   onCompareProposed,
   onSelectScreenState,
   onActiveSectionChange,
+  connectedAgents,
+  unreadAnnotationIds,
+  openAnnotationRequest,
+  onAnnotationViewed,
 }: {
   layout: BoardLayout;
   activePageId?: string | null;
@@ -498,6 +519,10 @@ export const CanvasView = memo(function CanvasView({
   onCompareProposed: (screenId: string, stateId: string, returnCamera: Camera) => void;
   onSelectScreenState: (screenId: string, stateId: string | null, targetScreenId?: string | null) => void;
   onActiveSectionChange?: (sectionId: string | null) => void;
+  connectedAgents?: readonly AgentHarnessId[];
+  unreadAnnotationIds?: ReadonlySet<string>;
+  openAnnotationRequest?: OpenAnnotationRequest | null;
+  onAnnotationViewed?: (annotationId: string) => void;
 }) {
   const renderCountRef = useRef(0);
   renderCountRef.current += 1;
@@ -893,6 +918,10 @@ export const CanvasView = memo(function CanvasView({
               onCompareProposed={handleCompare}
               onSelectState={onSelectScreenState}
               onOpenExternal={host.openExternalUrl}
+              connectedAgents={connectedAgents}
+              unreadAnnotationIds={unreadAnnotationIds}
+              openAnnotationRequest={openAnnotationRequest}
+              onAnnotationViewed={onAnnotationViewed}
             />
           )),
         )}

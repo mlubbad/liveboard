@@ -31,19 +31,25 @@ export const ToolPill = memo(function ToolPill({
   drawColor,
   openCount,
   resolvedCount,
+  unreadCount = 0,
+  commentsOpen = false,
   showResolved,
   onSelectTool,
   onSelectColor,
   onToggleResolved,
+  onToggleComments,
 }: {
   activeTool: ActiveTool;
   drawColor: string;
   openCount: number;
   resolvedCount: number;
+  unreadCount?: number;
+  commentsOpen?: boolean;
   showResolved: boolean;
   onSelectTool: (tool: ActiveTool) => void;
   onSelectColor: (hex: string) => void;
   onToggleResolved: () => void;
+  onToggleComments?: () => void;
 }) {
   const isDrawingTool = activeTool === "draw" || activeTool === "arrow" || activeTool === "rect";
 
@@ -99,10 +105,25 @@ export const ToolPill = memo(function ToolPill({
         <>
           <span className="lb-divider" aria-hidden="true" />
           <div className="lb-tool-meta">
-            <span className="lb-bubble-counter" data-open-annotations-count="">
-              <MessageSquare size={12} />
-              <span>{openCount}</span>
-            </span>
+            {onToggleComments ? (
+              <button
+                type="button"
+                className={`lb-bubble-counter lb-bubble-counter-btn ${commentsOpen ? "lb-bubble-counter-active" : ""}`}
+                data-open-annotations-count=""
+                title="Toggle comments panel"
+                aria-pressed={commentsOpen}
+                onClick={onToggleComments}
+              >
+                <MessageSquare size={12} />
+                <span>{openCount}</span>
+                {unreadCount > 0 && <span className="lb-tool-unread-dot" aria-hidden="true" />}
+              </button>
+            ) : (
+              <span className="lb-bubble-counter" data-open-annotations-count="">
+                <MessageSquare size={12} />
+                <span>{openCount}</span>
+              </span>
+            )}
             {resolvedCount > 0 && (
               <button
                 type="button"

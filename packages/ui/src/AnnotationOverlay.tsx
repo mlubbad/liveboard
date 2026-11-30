@@ -6,12 +6,14 @@ import { memo, useCallback, useEffect, useRef, useState } from "react";
 import { Check, RotateCcw, Send, Trash2, X } from "lucide-react";
 import type {
   ActiveTool,
+  AgentHarnessId,
   LiveboardHost,
   MarkupElement,
   Point,
   Screen,
   ScreenAnnotation,
 } from "@liveboard/core";
+import { AgentIcon, latestAgentReply, resolveAgentFromAuthor } from "./AgentIcons";
 
 /** Explicit overlay interaction state — never inferred from scattered booleans. */
 type OverlayState =
@@ -188,6 +190,11 @@ function buildDraftElement(
   };
 }
 
+export interface OpenAnnotationRequest {
+  readonly annotationId: string;
+  readonly nonce: number;
+}
+
 export const AnnotationOverlay = memo(function AnnotationOverlay({
   screen,
   annotations,
@@ -196,6 +203,10 @@ export const AnnotationOverlay = memo(function AnnotationOverlay({
   showResolved,
   host,
   scaledForCanvas = false,
+  connectedAgents = [],
+  unreadAnnotationIds,
+  openAnnotationRequest,
+  onAnnotationViewed,
   onAnnotationCreated,
 }: {
   screen: Screen;
@@ -206,9 +217,14 @@ export const AnnotationOverlay = memo(function AnnotationOverlay({
   host: LiveboardHost;
   /** True inside CanvasView where CSS --lb-bubble-scale keeps bubbles legible at overview zoom. */
   scaledForCanvas?: boolean;
+  connectedAgents?: readonly AgentHarnessId[];
+  unreadAnnotationIds?: ReadonlySet<string>;
+  openAnnotationRequest?: OpenAnnotationRequest | null;
+  onAnnotationViewed?: (annotationId: string) => void;
   onAnnotationCreated?: (ann: ScreenAnnotation) => void;
 }) {
   const overlayRef = useRef<HTMLDivElement>(null);
+  const lastOpenNonceRef = useRef<number>(0);
   const [state, setState] = useState<OverlayState>({ kind: "idle" });
   const [draftText, setDraftText] = useState("");
   const [replyText, setReplyText] = useState("");
@@ -217,6 +233,18 @@ export const AnnotationOverlay = memo(function AnnotationOverlay({
   const visibleAnnotations = showResolved
     ? annotations
     : annotations.filter((a) => a.status === "open");
+
+  // Open a specific bubble when requested from the right-side Comments panel.
+  useEffect(() => {
+    if (!openAnnotationRequest) return;
+    if (openAnnotationRequest.nonce === lastOpenNonceRef.current) return;
+    const match = annotations.find((a) => a.id === openAnnotationRequest.annotationId);
+    if (!match) return;
+    lastOpenNonceRef.current = openAnnotationRequest.nonce;
+    setReplyText("");
+    setState({ kind: "viewing", annotationId: match.id });
+    onAnnotationViewed?.(match.id);
+  }, [annotations, onAnnotationViewed, openAnnotationRequest]);
 
   const activeViewing =
     state.kind === "viewing"
@@ -360,6 +388,7 @@ export const AnnotationOverlay = memo(function AnnotationOverlay({
     try {
       await host.replyAnnotation(annId, { author: "You", body: text });
       setReplyText("");
+      onAnnotationViewed?.(annId);
     } finally {
       setSubmitting(false);
     }
@@ -417,6 +446,12 @@ export const AnnotationOverlay = memo(function AnnotationOverlay({
       {/* Saved Plannotator-style numbered message bubbles */}
       {visibleAnnotations.map((ann) => {
         const isOpen = state.kind === "viewing" && state.annotationId === ann.id;
+        const isUnread = Boolean(unreadAnnotationIds?.has(ann.id));
+        const latestAgent = latestAgentReply(ann);
+        const unreadAgentId = latestAgent
+          ? resolveAgentFromAuthor(latestAgent.author, connectedAgents)
+          : resolveAgentFromAuthor(ann.author, connectedAgents);
+        const rootAgentId = resolveAgentFromAuthor(ann.author, connectedAgents);
         const flipLeft = ann.anchor.x > 0.65;
         const flipUp = ann.anchor.y > 0.65;
         return (
@@ -433,22 +468,26 @@ export const AnnotationOverlay = memo(function AnnotationOverlay({
               data-bubble-marker={ann.id}
               data-bubble-number={ann.number}
               data-bubble-status={ann.status}
-              aria-label={`Comment ${ann.number}: ${ann.body || "Visual markup"}`}
+              data-bubble-unread={isUnread ? "1" : undefined}
+              aria-label={`Comment ${ann.number}: ${ann.body || "Visual markup"}${isUnread ? " (new agent reply)" : ""}`}
               aria-expanded={isOpen}
-              className={`lb-bubble-pin ${ann.status === "resolved" ? "lb-bubble-pin-resolved" : ""} ${isOpen ? "lb-bubble-pin-open" : ""}`}
+              className={`lb-bubble-pin ${ann.status === "resolved" ? "lb-bubble-pin-resolved" : ""} ${isOpen ? "lb-bubble-pin-open" : ""} ${isUnread ? "lb-bubble-pin-unread" : ""}`}
               onPointerDown={(e) => e.stopPropagation()}
               onClick={(e) => {
                 e.stopPropagation();
                 setReplyText("");
-                setState((prev) =>
-                  prev.kind === "viewing" && prev.annotationId === ann.id
-                    ? { kind: "idle" }
-                    : { kind: "viewing", annotationId: ann.id },
-                );
+                const willOpen = !(state.kind === "viewing" && state.annotationId === ann.id);
+                setState(willOpen ? { kind: "viewing", annotationId: ann.id } : { kind: "idle" });
+                if (willOpen) onAnnotationViewed?.(ann.id);
               }}
               onDoubleClick={(e) => e.stopPropagation()}
             >
               <span className="lb-bubble-num">{ann.number}</span>
+              {isUnread && (
+                <span className="lb-bubble-unread-pip" aria-hidden="true">
+                  {unreadAgentId && <AgentIcon agent={unreadAgentId} size={9} />}
+                </span>
+              )}
             </button>
 
             {isOpen && activeViewing && (
@@ -461,7 +500,14 @@ export const AnnotationOverlay = memo(function AnnotationOverlay({
               >
                 <div className="lb-bubble-card-head">
                   <span className="lb-bubble-badge">#{ann.number}</span>
-                  <span className="lb-bubble-author">{ann.author}</span>
+                  <span className="lb-bubble-author-wrap">
+                    {rootAgentId && (
+                      <span className="lb-bubble-agent-icon" data-reply-agent-icon={rootAgentId}>
+                        <AgentIcon agent={rootAgentId} size={13} />
+                      </span>
+                    )}
+                    <span className="lb-bubble-author">{ann.author}</span>
+                  </span>
                   <span className={`lb-bubble-status ${ann.status === "resolved" ? "lb-bubble-status-done" : ""}`}>
                     {ann.status === "resolved" ? "Resolved" : "Open"}
                   </span>
@@ -515,12 +561,28 @@ export const AnnotationOverlay = memo(function AnnotationOverlay({
 
                 {ann.replies.length > 0 && (
                   <div className="lb-bubble-replies" data-bubble-replies="">
-                    {ann.replies.map((r) => (
-                      <div key={r.id} className="lb-bubble-reply">
-                        <span className="lb-bubble-reply-author">{r.author}</span>
-                        <p className="lb-bubble-reply-body">{r.body}</p>
-                      </div>
-                    ))}
+                    {ann.replies.map((r) => {
+                      const replyAgentId = resolveAgentFromAuthor(r.author, connectedAgents);
+                      return (
+                        <div
+                          key={r.id}
+                          className={`lb-bubble-reply ${replyAgentId ? "lb-bubble-reply-agent" : ""}`}
+                        >
+                          <span className="lb-bubble-reply-author">
+                            {replyAgentId && (
+                              <span
+                                className="lb-bubble-agent-icon"
+                                data-reply-agent-icon={replyAgentId}
+                              >
+                                <AgentIcon agent={replyAgentId} size={13} />
+                              </span>
+                            )}
+                            <span>{r.author}</span>
+                          </span>
+                          <p className="lb-bubble-reply-body">{r.body}</p>
+                        </div>
+                      );
+                    })}
                   </div>
                 )}
 
