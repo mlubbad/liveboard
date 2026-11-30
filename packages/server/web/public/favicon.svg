@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32">
+  <style>
+    .lb-p { fill: #141416; }
+    @media (prefers-color-scheme: dark) {
+      .lb-p { fill: #ededf0; }
+    }
+  </style>
+  <g id="oblique-canvas">
+    <polygon class="lb-p" points="8,6 18,6 13,26 3,26" />
+    <polygon class="lb-p" points="20,6 29,6 24,26 15,26" opacity="0.45" />
+  </g>
+</svg>

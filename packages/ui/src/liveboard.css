@@ -4131,11 +4131,9 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 24px;
-  height: 24px;
-  border-radius: 7px;
-  background: var(--lb-accent-soft);
-  color: var(--lb-accent);
+  width: 20px;
+  height: 20px;
+  color: var(--lb-fg);
   flex: none;
 }
 

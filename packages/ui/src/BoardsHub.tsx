@@ -22,6 +22,7 @@ import {
 } from "@pierre/icons";
 import type { AgentHarnessId, BoardSummary, ThemeMode } from "@liveboard/core";
 import { AgentIcon } from "./AgentIcons";
+import { LiveboardMark } from "./LiveboardMark";
 
 type HubFilter = "recents" | "all" | "archived";
 
@@ -216,7 +217,7 @@ export function BoardsHub({
         <div className="lb-sidebar-head">
           <div className="lb-hub-brand">
             <span className="lb-hub-brand-mark" aria-hidden="true">
-              <IconBoard size={15} />
+              <LiveboardMark size={16} />
             </span>
             <span className="lb-sidebar-board-name">Liveboard</span>
           </div>
