@@ -546,15 +546,15 @@ export const CanvasView = memo(function CanvasView({
       },
       zoomIn() {
         const vp = viewportSize();
-        ctrl.zoomAt(1.25, { x: vp.width / 2, y: vp.height / 2 });
+        ctrl.glideZoomAt(1.25, { x: vp.width / 2, y: vp.height / 2 }, reducedMotion());
       },
       zoomOut() {
         const vp = viewportSize();
-        ctrl.zoomAt(0.8, { x: vp.width / 2, y: vp.height / 2 });
+        ctrl.glideZoomAt(0.8, { x: vp.width / 2, y: vp.height / 2 }, reducedMotion());
       },
       zoomTo100() {
         const vp = viewportSize();
-        ctrl.setZoomAt(1, { x: vp.width / 2, y: vp.height / 2 });
+        ctrl.glideToZoomAt(1, { x: vp.width / 2, y: vp.height / 2 }, reducedMotion());
       },
       jumpToSection(sectionId: string) {
         const found = layout.sections.find((s) => s.section.id === sectionId);

@@ -4,11 +4,21 @@
 
 import { clampZoom, zoomAroundPoint, type Camera, type Point } from "@liveboard/core";
 
-const GLIDE_DURATION_MS = 260;
+const MIN_GLIDE_MS = 200;
+const MAX_GLIDE_MS = 310;
 
-/** cubic-bezier(0.19, 1, 0.22, 1) ease-out curve. */
+/** Exponential ease-out curve (snappy start, velvety settle). */
 function easeOutExpo(t: number): number {
   return t >= 1 ? 1 : 1 - Math.pow(2, -10 * t);
+}
+
+function computeGlideDuration(from: Camera, to: Camera): number {
+  const dx = to.x - from.x;
+  const dy = to.y - from.y;
+  const dist = Math.hypot(dx, dy);
+  const zoomDelta = Math.abs(Math.log2(Math.max(0.01, to.zoom) / Math.max(0.01, from.zoom)));
+  const raw = 175 + dist * 0.045 + zoomDelta * 36;
+  return Math.max(MIN_GLIDE_MS, Math.min(MAX_GLIDE_MS, Math.round(raw)));
 }
 
 export interface CameraDomTargets {
@@ -64,6 +74,17 @@ export class CameraController {
     this.scheduleApply();
   }
 
+  /** Smooth interruptible zoom glide for toolbar +/- buttons (never used on 1:1 trackpad pinch). */
+  glideZoomAt(factor: number, anchor: Point, reducedMotion = false): void {
+    const target = zoomAroundPoint(this.camera, this.camera.zoom * factor, anchor);
+    this.glideTo(target, reducedMotion);
+  }
+
+  glideToZoomAt(nextZoom: number, anchor: Point, reducedMotion = false): void {
+    const target = zoomAroundPoint(this.camera, nextZoom, anchor);
+    this.glideTo(target, reducedMotion);
+  }
+
   glideTo(target: Camera, reducedMotion = false): void {
     this.cancelGlide();
     const clamped: Camera = {
@@ -77,9 +98,10 @@ export class CameraController {
       return;
     }
     const from = this.camera;
+    const duration = computeGlideDuration(from, clamped);
     const started = performance.now();
     const step = (now: number) => {
-      const t = Math.min(1, (now - started) / GLIDE_DURATION_MS);
+      const t = Math.min(1, (now - started) / duration);
       const e = easeOutExpo(t);
       this.camera = {
         x: from.x + (clamped.x - from.x) * e,

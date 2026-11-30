@@ -8,8 +8,11 @@ import {
   Film,
   Map as MapIcon,
   MessageCircle,
+  Moon,
   PanelLeftClose,
   Plus,
+  Settings,
+  Sun,
 } from "lucide-react";
 import {
   isDividerPage,
@@ -18,6 +21,7 @@ import {
   type BoardSummary,
   type Page,
   type Section,
+  type ThemeMode,
 } from "@liveboard/core";
 import { AgentIcon } from "./AgentIcons";
 
@@ -60,6 +64,10 @@ export function PagesSidebar({
   onCreateStoryboard,
   onOpenConnectAgents,
   connectedAgents = [],
+  showShortcuts = true,
+  onToggleShortcuts,
+  theme,
+  onThemeChange,
   onCollapse,
 }: {
   boardName: string;
@@ -75,14 +83,42 @@ export function PagesSidebar({
   onCreateStoryboard?: (title: string, requestPrompt: string | null) => Promise<void>;
   onOpenConnectAgents?: () => void;
   connectedAgents?: readonly AgentHarnessId[];
+  showShortcuts?: boolean;
+  onToggleShortcuts?: () => void;
+  theme?: ThemeMode;
+  onThemeChange?: (next: ThemeMode) => void;
   onCollapse: () => void;
 }) {
   const [addState, setAddState] = useState<AddPageState>({ kind: "idle" });
   const [addStoryboardState, setAddStoryboardState] = useState<AddStoryboardState>({
     kind: "idle",
   });
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const settingsWrapRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const storyboardInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    if (!settingsOpen) return;
+    const onPointerDown = (event: PointerEvent) => {
+      if (settingsWrapRef.current && !settingsWrapRef.current.contains(event.target as Node)) {
+        setSettingsOpen(false);
+      }
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        setSettingsOpen(false);
+      }
+    };
+    window.addEventListener("pointerdown", onPointerDown);
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => {
+      window.removeEventListener("pointerdown", onPointerDown);
+      window.removeEventListener("keydown", onKeyDown, true);
+    };
+  }, [settingsOpen]);
 
   useEffect(() => {
     if (addState.kind === "editing") {
@@ -165,16 +201,84 @@ export function PagesSidebar({
             </span>
           )}
         </div>
-        <button
-          type="button"
-          className="lb-icon-btn lb-sidebar-collapse"
-          data-sidebar-toggle=""
-          aria-label="Hide pages sidebar"
-          title="Hide pages ([)"
-          onClick={onCollapse}
-        >
-          <PanelLeftClose size={15} />
-        </button>
+        <div className="lb-sidebar-head-actions">
+          {onToggleShortcuts && (
+            <div ref={settingsWrapRef} className="lb-settings-anchor">
+              <button
+                type="button"
+                className={`lb-icon-btn ${settingsOpen ? "lb-icon-btn-active" : ""}`}
+                data-settings-btn=""
+                aria-label="Settings"
+                aria-expanded={settingsOpen}
+                title="Settings"
+                onClick={() => setSettingsOpen((v) => !v)}
+              >
+                <Settings size={14} />
+              </button>
+              {settingsOpen && (
+                <div
+                  className="lb-settings-popover"
+                  data-settings-popover=""
+                  role="dialog"
+                  aria-label="Liveboard settings"
+                >
+                  <div className="lb-settings-title">Settings</div>
+                  <label className="lb-settings-row">
+                    <span className="lb-settings-label">
+                      <span>Keyboard shortcuts</span>
+                      <span className="lb-settings-sub">Show keycaps on toolbar &amp; controls</span>
+                    </span>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={showShortcuts}
+                      data-setting-shortcuts=""
+                      className={`lb-switch ${showShortcuts ? "lb-switch-on" : ""}`}
+                      onClick={onToggleShortcuts}
+                    >
+                      <span className="lb-switch-thumb" aria-hidden="true" />
+                    </button>
+                  </label>
+                  {theme && onThemeChange && (
+                    <div className="lb-settings-row">
+                      <span className="lb-settings-label">
+                        <span>Appearance</span>
+                      </span>
+                      <div className="lb-segmented" role="group" aria-label="Appearance">
+                        <button
+                          type="button"
+                          className={`lb-segmented-btn ${theme === "light" ? "lb-segmented-btn-active" : ""}`}
+                          onClick={() => onThemeChange("light")}
+                        >
+                          <Sun size={12} />
+                          <span>Light</span>
+                        </button>
+                        <button
+                          type="button"
+                          className={`lb-segmented-btn ${theme === "dark" ? "lb-segmented-btn-active" : ""}`}
+                          onClick={() => onThemeChange("dark")}
+                        >
+                          <Moon size={12} />
+                          <span>Dark</span>
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+          <button
+            type="button"
+            className="lb-icon-btn lb-sidebar-collapse"
+            data-sidebar-toggle=""
+            aria-label="Hide pages sidebar"
+            title="Hide pages ([)"
+            onClick={onCollapse}
+          >
+            <PanelLeftClose size={15} />
+          </button>
+        </div>
       </div>
 
       <div className="lb-sidebar-section-bar">

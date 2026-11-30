@@ -6,6 +6,9 @@
   --lb-radius-sm: 6px;
   --lb-radius-md: 10px;
   --lb-radius-lg: 12px;
+  --lb-ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --lb-ease-out-expo: cubic-bezier(0.19, 1, 0.22, 1);
+  --lb-ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
 
   position: relative;
   width: 100%;
@@ -101,8 +104,8 @@
   flex-direction: column;
   background: var(--lb-surface-solid);
   border-right: 1px solid var(--lb-border);
-  z-index: 25;
-  overflow: hidden;
+  z-index: 30;
+  overflow: visible;
 }
 
 .lb-sidebar-head {
@@ -150,8 +153,131 @@
   background: var(--lb-surface-hover);
 }
 
+.lb-sidebar-head-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex: 0 0 auto;
+}
+
 .lb-sidebar-collapse {
   flex: 0 0 auto;
+}
+
+.lb-icon-btn-active {
+  background: var(--lb-surface-hover);
+  color: var(--lb-fg);
+}
+
+/* Settings popover & switch (origin-aware, GPU-composited) */
+
+.lb-settings-anchor {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.lb-settings-popover {
+  position: absolute;
+  top: calc(100% + 8px);
+  left: -8px;
+  width: 264px;
+  padding: 10px 12px 12px;
+  border-radius: 12px;
+  background: var(--lb-surface-solid);
+  border: 1px solid var(--lb-border-strong);
+  box-shadow: 0 4px 16px rgba(15, 23, 42, 0.12), 0 14px 36px rgba(15, 23, 42, 0.14);
+  z-index: 70;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  transform-origin: top left;
+  opacity: 1;
+  transform: scale(1) translateY(0);
+  transition: opacity 160ms var(--lb-ease-out), transform 180ms var(--lb-ease-out);
+
+  @starting-style {
+    opacity: 0;
+    transform: scale(0.96) translateY(-4px);
+  }
+}
+
+.lb-dark .lb-settings-popover {
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.48), 0 18px 44px rgba(0, 0, 0, 0.56);
+}
+
+.lb-settings-popover-right {
+  left: auto;
+  right: 0;
+  transform-origin: top right;
+}
+
+.lb-settings-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--lb-fg);
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--lb-border);
+}
+
+.lb-settings-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  cursor: pointer;
+}
+
+.lb-settings-label {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--lb-fg);
+  min-width: 0;
+}
+
+.lb-settings-sub {
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--lb-fg-quiet);
+  line-height: 1.3;
+}
+
+.lb-switch {
+  position: relative;
+  flex: none;
+  width: 34px;
+  height: 20px;
+  padding: 0;
+  border: 1px solid var(--lb-border-strong);
+  border-radius: 999px;
+  background: var(--lb-surface-hover);
+  cursor: pointer;
+  transition: background 160ms var(--lb-ease-out), border-color 160ms var(--lb-ease-out);
+}
+
+.lb-switch-on {
+  background: var(--lb-accent);
+  border-color: transparent;
+}
+
+.lb-switch-thumb {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 14px;
+  height: 14px;
+  border-radius: 999px;
+  background: #ffffff;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.22);
+  transform: translateX(0);
+  transition: transform 180ms var(--lb-ease-out);
+}
+
+.lb-switch-on .lb-switch-thumb {
+  transform: translateX(14px);
 }
 
 .lb-sidebar-section-bar {
@@ -492,6 +618,7 @@
   gap: 6px;
   min-width: 0;
   flex: 1 1 auto;
+  overflow: hidden;
 }
 
 .lb-artboard-title {
@@ -833,13 +960,42 @@
   white-space: nowrap;
 }
 
-.lb-kbd {
-  font-family: var(--lb-font-mono);
+/* Unified precision keycap geometry (shared by toolbar & Focus controls) */
+
+.lb-kbd,
+.lb-tool-kbd {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 18px;
+  min-width: 18px;
+  padding: 0 5px;
+  border-radius: 5px;
+  font-family: var(--lb-font-sans);
   font-size: 10.5px;
-  padding: 1px 4px;
-  border-radius: 4px;
-  border: 1px solid var(--lb-border);
+  font-weight: 500;
+  line-height: 1;
+  letter-spacing: 0.01em;
+  font-variant-numeric: tabular-nums;
+  background: rgba(17, 24, 39, 0.045);
+  border: 1px solid rgba(17, 24, 39, 0.12);
+  box-shadow: 0 1px 0 rgba(17, 24, 39, 0.08);
   color: var(--lb-fg-muted);
+  box-sizing: border-box;
+  vertical-align: middle;
+}
+
+.lb-dark .lb-kbd,
+.lb-dark .lb-tool-kbd {
+  background: rgba(255, 255, 255, 0.06);
+  border-color: rgba(255, 255, 255, 0.13);
+  box-shadow: 0 1px 0 rgba(0, 0, 0, 0.38);
+  color: var(--lb-fg-muted);
+}
+
+[data-hide-shortcuts="1"] .lb-kbd,
+[data-hide-shortcuts="1"] .lb-tool-kbd {
+  display: none;
 }
 
 .lb-step-counter {
@@ -1190,21 +1346,32 @@
 .lb-tool-btn {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  height: 30px;
-  padding: 0 9px;
+  justify-content: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 7px 0 10px;
   border: 0;
-  border-radius: var(--lb-radius-sm);
+  border-radius: 7px;
   background: transparent;
   color: var(--lb-fg-muted);
   font: 500 12.5px/1 var(--lb-font-sans);
   cursor: pointer;
-  transition: background 120ms ease, color 120ms ease;
+  transition: background 140ms var(--lb-ease-out), color 140ms var(--lb-ease-out), transform 140ms var(--lb-ease-out);
 }
 
-.lb-tool-btn:hover {
-  background: var(--lb-surface-hover);
-  color: var(--lb-fg);
+[data-hide-shortcuts="1"] .lb-tool-btn {
+  padding: 0 10px;
+}
+
+.lb-tool-btn:active {
+  transform: scale(0.97);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .lb-tool-btn:hover {
+    background: var(--lb-surface-hover);
+    color: var(--lb-fg);
+  }
 }
 
 .lb-tool-btn-active {
@@ -1217,10 +1384,23 @@
   color: #ffffff;
 }
 
-.lb-tool-kbd {
-  font-family: var(--lb-font-mono);
-  font-size: 10px;
-  opacity: 0.65;
+.lb-tool-btn-active .lb-tool-kbd {
+  background: rgba(255, 255, 255, 0.2);
+  border-color: rgba(255, 255, 255, 0.28);
+  box-shadow: 0 1px 0 rgba(0, 0, 0, 0.16);
+  color: #ffffff;
+}
+
+.lb-color-group {
+  opacity: 1;
+  transform: scale(1);
+  transform-origin: left center;
+  transition: opacity 150ms var(--lb-ease-out), transform 160ms var(--lb-ease-out);
+
+  @starting-style {
+    opacity: 0;
+    transform: scale(0.94);
+  }
 }
 
 .lb-color-dot {
@@ -2664,4 +2844,157 @@
   border-top-color: var(--lb-diff-change-border);
   background: var(--lb-diff-change-bg);
   color: var(--lb-diff-change-fg);
+}
+
+/* Motion polish: GPU-only @starting-style entrances, tactile press physics, and reduced-motion variants */
+
+.lb-btn,
+.lb-icon-btn,
+.lb-chip-btn,
+.lb-stepper-pill,
+.lb-segmented-btn,
+.lb-connect-install-btn,
+.lb-cpill {
+  transition: background 140ms var(--lb-ease-out), border-color 140ms var(--lb-ease-out), color 140ms var(--lb-ease-out), transform 140ms var(--lb-ease-out), opacity 140ms var(--lb-ease-out);
+}
+
+.lb-btn:active:not(:disabled),
+.lb-icon-btn:active:not(:disabled),
+.lb-chip-btn:active:not(:disabled),
+.lb-stepper-pill:active:not(:disabled),
+.lb-segmented-btn:active:not(:disabled),
+.lb-connect-install-btn:active:not(:disabled),
+.lb-cpill:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+/* Smooth GPU arrival when agents stream new screens or storyboard beats live over SSE */
+.lb-artboard-frame,
+.lb-system-beat-card {
+  opacity: 1;
+  transform: scale(1);
+  transition: outline-color 150ms var(--lb-ease-out), box-shadow 150ms var(--lb-ease-out), opacity 240ms var(--lb-ease-out), transform 240ms var(--lb-ease-out);
+
+  @starting-style {
+    opacity: 0;
+    transform: scale(0.97);
+  }
+}
+
+/* Focus mode ("bring to front") smooth lift-in */
+.lb-focus-shell {
+  opacity: 1;
+  transform: scale(1);
+  transition: opacity 200ms var(--lb-ease-out), transform 240ms var(--lb-ease-out);
+
+  @starting-style {
+    opacity: 0;
+    transform: scale(0.98);
+  }
+}
+
+.lb-focus-bar {
+  opacity: 1;
+  transform: translateY(0);
+  transition: opacity 180ms var(--lb-ease-out), transform 220ms var(--lb-ease-out);
+
+  @starting-style {
+    opacity: 0;
+    transform: translateY(-6px);
+  }
+}
+
+.lb-focus-state-rail {
+  opacity: 1;
+  transition: opacity 200ms var(--lb-ease-out), transform 240ms var(--lb-ease-out);
+
+  @starting-style {
+    opacity: 0;
+    transform: translateY(-50%) translateX(10px);
+  }
+}
+
+/* Origin-aware comment bubble cards scaling out of their pin */
+.lb-bubble-card {
+  transform-origin: top left;
+  opacity: 1;
+  transform: scale(1);
+  transition: opacity 150ms var(--lb-ease-out), transform 180ms var(--lb-ease-out);
+
+  @starting-style {
+    opacity: 0;
+    transform: scale(0.95);
+  }
+}
+
+.lb-bubble-card-left {
+  transform-origin: top right;
+}
+
+.lb-bubble-card-up {
+  transform-origin: bottom left;
+}
+
+.lb-bubble-card-left.lb-bubble-card-up {
+  transform-origin: bottom right;
+}
+
+/* Centered Connect modal & backdrop */
+.lb-modal-backdrop {
+  opacity: 1;
+  transition: opacity 180ms ease;
+
+  @starting-style {
+    opacity: 0;
+  }
+}
+
+.lb-connect-modal {
+  transform-origin: center;
+  opacity: 1;
+  transform: scale(1) translateY(0);
+  transition: opacity 200ms var(--lb-ease-out), transform 240ms var(--lb-ease-drawer);
+
+  @starting-style {
+    opacity: 0;
+    transform: scale(0.96) translateY(6px);
+  }
+}
+
+/* Reduced motion: remove movement & transforms, keep calm opacity comprehension */
+@media (prefers-reduced-motion: reduce) {
+  .lb-focus-shell,
+  .lb-focus-bar,
+  .lb-focus-state-rail,
+  .lb-artboard-frame,
+  .lb-system-beat-card,
+  .lb-bubble-card,
+  .lb-settings-popover,
+  .lb-connect-modal,
+  .lb-color-group {
+    transition: opacity 140ms ease;
+
+    @starting-style {
+      opacity: 0;
+      transform: none;
+    }
+  }
+
+  .lb-focus-state-rail {
+    @starting-style {
+      opacity: 0;
+      transform: translateY(-50%);
+    }
+  }
+
+  .lb-btn:active:not(:disabled),
+  .lb-icon-btn:active:not(:disabled),
+  .lb-chip-btn:active:not(:disabled),
+  .lb-tool-btn:active,
+  .lb-stepper-pill:active:not(:disabled),
+  .lb-segmented-btn:active:not(:disabled),
+  .lb-connect-install-btn:active:not(:disabled),
+  .lb-cpill:active:not(:disabled) {
+    transform: none;
+  }
 }

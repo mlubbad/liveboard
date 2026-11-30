@@ -1186,10 +1186,48 @@ try {
   await page.locator("[data-liveboard-canvas]").waitFor({ state: "visible" });
 
   assert.deepEqual(pageErrors, [], `Unexpected page errors: ${pageErrors.join("; ")}`);
-  console.log("PASS 16/16: Proposed changes (change/addition/removal), Canvas Compare action, Split drag slider, Side-by-side, and live HTML After verified");
+  console.log("PASS 16/17: Proposed changes (change/addition/removal), Canvas Compare action, Split drag slider, Side-by-side, and live HTML After verified");
+
+  // 17. Settings popover, precision keycaps, and Show keyboard shortcuts toggle (persisted across reload)
+  // Switch to dark mode first so we verify dark keycaps + Settings popover contrast!
+  await page.locator("[data-theme-toggle]").click();
+  await page.waitForTimeout(100);
+  await page.locator("[data-settings-btn]").click();
+  await page.locator("[data-settings-popover]").waitFor({ state: "visible" });
+  await page.waitForTimeout(220);
+  await page.screenshot({ path: join(shotsDir, "14-settings-keycaps-dark.png") });
+
+  const kbdFirst = page.locator(".lb-tool-kbd").first();
+  assert.equal(await kbdFirst.isVisible(), true, "Keyboard shortcut keycaps should be visible by default");
+
+  // Toggle Keyboard shortcuts OFF -> keycaps hide immediately
+  await page.locator("[data-setting-shortcuts]").click();
+  await page.waitForTimeout(180);
+  assert.equal(await kbdFirst.isVisible(), false, "Toggling Keyboard shortcuts off must hide keycaps");
+  await page.keyboard.press("Escape");
+  await page.locator("[data-settings-popover]").waitFor({ state: "hidden" });
+  await page.screenshot({ path: join(shotsDir, "15-shortcuts-hidden-dark.png") });
+
+  // Reload page -> preference persists via localStorage in standalone host!
+  await page.reload();
+  await page.locator("[data-liveboard-canvas]").waitFor({ state: "visible" });
+  assert.equal(
+    await page.locator(".lb-tool-kbd").first().isVisible(),
+    false,
+    "Hidden keyboard shortcuts preference must persist across reload",
+  );
+
+  // Toggle back ON cleanly
+  await page.locator("[data-settings-btn]").click();
+  await page.locator("[data-setting-shortcuts]").click();
+  assert.equal(await page.locator(".lb-tool-kbd").first().isVisible(), true, "Toggling shortcuts back on restores keycaps");
+  await page.keyboard.press("Escape");
+
+  assert.deepEqual(pageErrors, [], `Unexpected page errors: ${pageErrors.join("; ")}`);
+  console.log("PASS 17/17: Settings popover, precision keycaps, and persisted Show keyboard shortcuts toggle verified");
 
   await context.close();
-  console.log(`\nALL 16/16 E2E CHECKS PASSED. Screenshots written to ${shotsDir}`);
+  console.log(`\nALL 17/17 E2E CHECKS PASSED. Screenshots written to ${shotsDir}`);
 } finally {
   await browser.close();
   await liveboard.close();

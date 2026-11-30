@@ -13,6 +13,7 @@ import {
   Moon,
   PanelLeftOpen,
   Plus,
+  Settings,
   Sun,
 } from "lucide-react";
 import {
@@ -138,6 +139,8 @@ export interface LiveboardSurfaceProps {
   readonly onSelectBoard?: (boardId: string) => void;
   readonly theme: ThemeMode;
   readonly onThemeChange?: (next: ThemeMode) => void;
+  readonly showShortcuts?: boolean;
+  readonly onShowShortcutsChange?: (next: boolean) => void;
 }
 
 export function LiveboardSurface({
@@ -146,6 +149,8 @@ export function LiveboardSurface({
   onSelectBoard,
   theme,
   onThemeChange,
+  showShortcuts: controlledShowShortcuts,
+  onShowShortcutsChange,
 }: LiveboardSurfaceProps) {
   const [loadState, setLoadState] = useState<LoadState>({ kind: "loading" });
   const [activeBoardId, setActiveBoardId] = useState<string | null>(boardId ?? null);
@@ -166,6 +171,38 @@ export function LiveboardSurface({
     Readonly<Record<string, string | null>>
   >({});
   const [focusCompareMode, setFocusCompareMode] = useState<FocusCompareMode | null>(null);
+  const [internalShowShortcuts, setInternalShowShortcuts] = useState(true);
+  const [hudSettingsOpen, setHudSettingsOpen] = useState(false);
+  const hudSettingsRef = useRef<HTMLDivElement | null>(null);
+
+  const showShortcuts = controlledShowShortcuts ?? internalShowShortcuts;
+  const handleToggleShortcuts = useCallback(() => {
+    const next = !showShortcuts;
+    setInternalShowShortcuts(next);
+    onShowShortcutsChange?.(next);
+  }, [onShowShortcutsChange, showShortcuts]);
+
+  useEffect(() => {
+    if (!hudSettingsOpen) return;
+    const onPointerDown = (event: PointerEvent) => {
+      if (hudSettingsRef.current && !hudSettingsRef.current.contains(event.target as Node)) {
+        setHudSettingsOpen(false);
+      }
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        setHudSettingsOpen(false);
+      }
+    };
+    window.addEventListener("pointerdown", onPointerDown);
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => {
+      window.removeEventListener("pointerdown", onPointerDown);
+      window.removeEventListener("keydown", onKeyDown, true);
+    };
+  }, [hudSettingsOpen]);
 
   const canvasHandleRef = useRef<CanvasHandle | null>(null);
   const zoomReadoutRef = useRef<HTMLSpanElement | null>(null);
@@ -637,6 +674,7 @@ export function LiveboardSurface({
       data-liveboard-root=""
       data-liveboard-theme={theme}
       data-liveboard-mode={viewMode.kind}
+      data-hide-shortcuts={showShortcuts ? undefined : "1"}
     >
       {loadState.kind === "loading" && (
         <div className="lb-empty-state">
@@ -711,6 +749,10 @@ export function LiveboardSurface({
                     host.getAgentConnections ? () => setConnectOpen(true) : undefined
                   }
                   connectedAgents={connectedAgents}
+                  showShortcuts={showShortcuts}
+                  onToggleShortcuts={handleToggleShortcuts}
+                  theme={theme}
+                  onThemeChange={onThemeChange}
                   onCollapse={() => setSidebarPref("closed")}
                 />
               )}
@@ -898,6 +940,48 @@ export function LiveboardSurface({
                         <Maximize size={14} />
                       </button>
                     </div>
+
+                    {!sidebarOpen && (
+                      <div ref={hudSettingsRef} className="lb-settings-anchor">
+                        <button
+                          type="button"
+                          className={`lb-icon-btn ${hudSettingsOpen ? "lb-icon-btn-active" : ""}`}
+                          data-settings-btn=""
+                          aria-label="Settings"
+                          aria-expanded={hudSettingsOpen}
+                          title="Settings"
+                          onClick={() => setHudSettingsOpen((v) => !v)}
+                        >
+                          <Settings size={14} />
+                        </button>
+                        {hudSettingsOpen && (
+                          <div
+                            className="lb-settings-popover lb-settings-popover-right"
+                            data-settings-popover=""
+                            role="dialog"
+                            aria-label="Liveboard settings"
+                          >
+                            <div className="lb-settings-title">Settings</div>
+                            <label className="lb-settings-row">
+                              <span className="lb-settings-label">
+                                <span>Keyboard shortcuts</span>
+                                <span className="lb-settings-sub">Show keycaps on toolbar &amp; controls</span>
+                              </span>
+                              <button
+                                type="button"
+                                role="switch"
+                                aria-checked={showShortcuts}
+                                data-setting-shortcuts=""
+                                className={`lb-switch ${showShortcuts ? "lb-switch-on" : ""}`}
+                                onClick={handleToggleShortcuts}
+                              >
+                                <span className="lb-switch-thumb" aria-hidden="true" />
+                              </button>
+                            </label>
+                          </div>
+                        )}
+                      </div>
+                    )}
 
                     {onThemeChange && (
                       <button

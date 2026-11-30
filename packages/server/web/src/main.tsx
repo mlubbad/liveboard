@@ -6,6 +6,7 @@ import "@liveboard/ui/styles.css";
 import { createStandaloneHost } from "./host";
 
 const THEME_STORAGE_KEY = "liveboard-theme";
+const SHORTCUTS_STORAGE_KEY = "liveboard-show-shortcuts";
 
 function initialTheme(): ThemeMode {
   try {
@@ -17,6 +18,16 @@ function initialTheme(): ThemeMode {
   return window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
 }
 
+function initialShowShortcuts(): boolean {
+  try {
+    const stored = window.localStorage.getItem(SHORTCUTS_STORAGE_KEY);
+    if (stored === "0" || stored === "false") return false;
+  } catch {
+    // ignore storage refusal
+  }
+  return true;
+}
+
 function initialBoardId(): string | null {
   return new URLSearchParams(window.location.search).get("board");
 }
@@ -24,12 +35,22 @@ function initialBoardId(): string | null {
 function App() {
   const host = useMemo(() => createStandaloneHost(), []);
   const [theme, setTheme] = useState<ThemeMode>(initialTheme);
+  const [showShortcuts, setShowShortcuts] = useState<boolean>(initialShowShortcuts);
   const [boardId, setBoardId] = useState<string | null>(initialBoardId);
 
   const handleThemeChange = useCallback((next: ThemeMode) => {
     setTheme(next);
     try {
       window.localStorage.setItem(THEME_STORAGE_KEY, next);
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  const handleShowShortcutsChange = useCallback((next: boolean) => {
+    setShowShortcuts(next);
+    try {
+      window.localStorage.setItem(SHORTCUTS_STORAGE_KEY, next ? "1" : "0");
     } catch {
       // ignore
     }
@@ -49,6 +70,8 @@ function App() {
       onSelectBoard={handleSelectBoard}
       theme={theme}
       onThemeChange={handleThemeChange}
+      showShortcuts={showShortcuts}
+      onShowShortcutsChange={handleShowShortcutsChange}
     />
   );
 }

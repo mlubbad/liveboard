@@ -431,7 +431,8 @@ export const FocusView = memo(function FocusView({
               aria-label="Zoom out"
               onClick={() => {
                 const vp = viewportSize();
-                controllerRef.current?.zoomAt(0.8, { x: vp.width / 2, y: vp.height / 2 });
+                const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+                controllerRef.current?.glideZoomAt(0.8, { x: vp.width / 2, y: vp.height / 2 }, reduced);
               }}
             >
               <Minus size={14} />
@@ -445,7 +446,8 @@ export const FocusView = memo(function FocusView({
               aria-label="Zoom in"
               onClick={() => {
                 const vp = viewportSize();
-                controllerRef.current?.zoomAt(1.25, { x: vp.width / 2, y: vp.height / 2 });
+                const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+                controllerRef.current?.glideZoomAt(1.25, { x: vp.width / 2, y: vp.height / 2 }, reduced);
               }}
             >
               <Plus size={14} />
