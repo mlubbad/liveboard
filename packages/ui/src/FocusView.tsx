@@ -6,13 +6,16 @@ import { memo, useCallback, useEffect, useRef, useState } from "react";
 import {
   ArrowLeft,
   ArrowUpRight,
+  Check,
   ChevronLeft,
   ChevronRight,
   Code2,
   ExternalLink,
+  GitCompareArrows,
   Image as ImageIcon,
   Maximize,
   Minus,
+  MoveHorizontal,
   Plus,
   RefreshCw,
 } from "lucide-react";
@@ -20,6 +23,7 @@ import {
   focusCamera,
   type ActiveTool,
   type LiveboardHost,
+  type ProposalKind,
   type Screen,
   type ScreenActivity,
   type ScreenAnnotation,
@@ -27,6 +31,20 @@ import {
 } from "@liveboard/core";
 import { AnnotationOverlay } from "./AnnotationOverlay";
 import { CameraController } from "./CameraController";
+
+/** Explicit Focus diff compare mode — never inferred from booleans. */
+export type FocusCompareMode = "before" | "split" | "side-by-side" | "after";
+
+function proposalBadgeLabel(kind: ProposalKind): string {
+  switch (kind) {
+    case "addition":
+      return "Proposed addition";
+    case "removal":
+      return "Proposed removal";
+    case "change":
+      return "Proposed change";
+  }
+}
 
 type FocusGesture =
   | { readonly kind: "idle" }
@@ -45,6 +63,7 @@ export const FocusView = memo(function FocusView({
   screen,
   screens,
   activeStateId,
+  initialCompareMode,
   annotations,
   activity,
   activeTool,
@@ -59,6 +78,7 @@ export const FocusView = memo(function FocusView({
   screen: Screen;
   screens: readonly Screen[];
   activeStateId: string | null;
+  initialCompareMode?: FocusCompareMode | null;
   annotations: readonly ScreenAnnotation[];
   activity: ScreenActivity | null;
   activeTool: ActiveTool;
@@ -73,6 +93,7 @@ export const FocusView = memo(function FocusView({
   const stageRef = useRef<HTMLDivElement>(null);
   const worldRef = useRef<HTMLDivElement>(null);
   const zoomReadoutRef = useRef<HTMLSpanElement>(null);
+  const splitFrameRef = useRef<HTMLDivElement>(null);
   const controllerRef = useRef<CameraController | null>(null);
   const gestureRef = useRef<FocusGesture>({ kind: "idle" });
 
@@ -81,9 +102,37 @@ export const FocusView = memo(function FocusView({
   }
 
   const states = screen.states ?? EMPTY_STATES;
+  const proposedStates = states.filter((s) => s.kind === "proposed");
+  const regularStates = states.filter((s) => s.kind !== "proposed");
   const activeVariant = activeStateId ? states.find((s) => s.id === activeStateId) ?? null : null;
-  const activeHtml = activeVariant?.html ?? screen.html ?? null;
-  const activeImage = activeVariant?.image ?? screen.image;
+  const isProposedActive = Boolean(
+    activeVariant && activeVariant.kind === "proposed" && activeVariant.image?.hash,
+  );
+  const proposalKind: ProposalKind | null =
+    screen.proposal?.kind ?? (proposedStates.length > 0 ? "change" : null);
+
+  const [compareMode, setCompareMode] = useState<FocusCompareMode>(
+    isProposedActive ? (initialCompareMode ?? "split") : "after",
+  );
+  const [splitPct, setSplitPct] = useState<number>(50);
+
+  useEffect(() => {
+    if (isProposedActive) {
+      setCompareMode(initialCompareMode ?? "split");
+    } else {
+      setCompareMode("after");
+    }
+  }, [screen.id, activeVariant?.id, isProposedActive, initialCompareMode]);
+
+  const effectiveCompare: FocusCompareMode = isProposedActive ? compareMode : "after";
+  const showingBeforeOnly = isProposedActive && effectiveCompare === "before";
+
+  const activeHtml = showingBeforeOnly
+    ? (screen.html ?? null)
+    : (activeVariant?.html ?? screen.html ?? null);
+  const activeImage = showingBeforeOnly
+    ? screen.image
+    : (activeVariant?.image ?? screen.image);
   const canRenderHtml = Boolean(activeHtml && host.htmlUrl);
   const [viewModeHtml, setViewModeHtml] = useState<boolean>(
     Boolean(activeHtml && activeHtml.interactive !== false),
@@ -93,8 +142,23 @@ export const FocusView = memo(function FocusView({
     setViewModeHtml(Boolean(activeHtml && activeHtml.interactive !== false));
   }, [screen.id, activeHtml?.hash, activeHtml?.interactive]);
 
-  const frameWidth = canRenderHtml && viewModeHtml && activeHtml ? activeHtml.width : activeImage.width;
-  const frameHeight = canRenderHtml && viewModeHtml && activeHtml ? activeHtml.height : activeImage.height;
+  const frameWidth =
+    canRenderHtml && viewModeHtml && activeHtml && effectiveCompare !== "split"
+      ? activeHtml.width
+      : activeImage.width;
+  const frameHeight =
+    canRenderHtml && viewModeHtml && activeHtml && effectiveCompare !== "split"
+      ? activeHtml.height
+      : activeImage.height;
+
+  const sideBySideGap = 28;
+  const worldFitWidth =
+    effectiveCompare === "side-by-side" ? frameWidth * 2 + sideBySideGap : frameWidth;
+  const worldFitHeight =
+    effectiveCompare === "side-by-side" ? frameHeight + 34 : frameHeight;
+
+  const proposalSummary =
+    (isProposedActive ? activeVariant?.description : null) ?? screen.proposal?.summary ?? null;
 
   const index = screens.findIndex((s) => s.id === screen.id);
   const prevScreen = index > 0 ? screens[index - 1] : null;
@@ -116,7 +180,7 @@ export const FocusView = memo(function FocusView({
       const usableVp =
         states.length > 0 ? { width: Math.max(480, vp.width - 248), height: vp.height } : vp;
       const target = focusCamera(
-        { width: frameWidth, height: frameHeight },
+        { width: worldFitWidth, height: worldFitHeight },
         usableVp,
         48,
       );
@@ -128,7 +192,7 @@ export const FocusView = memo(function FocusView({
         ctrl.applyNow();
       }
     },
-    [frameHeight, frameWidth, states.length, viewportSize],
+    [worldFitHeight, worldFitWidth, states.length, viewportSize],
   );
 
   useEffect(() => {
@@ -190,7 +254,7 @@ export const FocusView = memo(function FocusView({
   const handlePointerDown = useCallback((event: React.PointerEvent<HTMLDivElement>) => {
     if (event.button !== 0 && event.button !== 1) return;
     const onInteractive = (event.target as HTMLElement | null)?.closest(
-      "[data-bubble-marker], [data-bubble-card], [data-bubble-composer], [data-focus-state-rail], iframe, button, input, textarea, a",
+      "[data-bubble-marker], [data-bubble-card], [data-bubble-composer], [data-focus-state-rail], [data-split-handle], iframe, button, input, textarea, a",
     );
     if (event.button === 0 && onInteractive) return;
     event.preventDefault();
@@ -246,6 +310,14 @@ export const FocusView = memo(function FocusView({
 
           <div className="lb-focus-meta">
             <h1 className="lb-focus-title">{screen.title}</h1>
+            {proposalKind && (
+              <span
+                className={`lb-diff-tag lb-diff-tag-${proposalKind}`}
+                data-focus-proposal-badge={proposalKind}
+              >
+                {proposalBadgeLabel(proposalKind)}
+              </span>
+            )}
             {activeHtml && (
               <span className="lb-html-badge" data-focus-html-badge="">
                 HTML
@@ -257,7 +329,8 @@ export const FocusView = memo(function FocusView({
                 <span>{activity.label}</span>
               </span>
             )}
-            {(activeVariant?.label || screen.stateLabel) && (
+            {((activeVariant && activeVariant.kind !== "proposed" ? activeVariant.label : null) ||
+              (!isProposedActive ? screen.stateLabel : null)) && (
               <span className="lb-artboard-pill" data-focus-active-state="">
                 {activeVariant?.label ?? screen.stateLabel}
               </span>
@@ -276,7 +349,34 @@ export const FocusView = memo(function FocusView({
         </div>
 
         <div className="lb-focus-right">
-          {canRenderHtml && (
+          {isProposedActive && (
+            <div
+              className="lb-segmented lb-diff-compare-bar"
+              data-focus-compare-bar=""
+              role="group"
+              aria-label="Diff comparison mode"
+            >
+              {(
+                [
+                  ["before", "Before"],
+                  ["split", "Split"],
+                  ["side-by-side", "Side by side"],
+                  ["after", "After"],
+                ] as const
+              ).map(([mode, label]) => (
+                <button
+                  key={mode}
+                  type="button"
+                  className={`lb-segmented-btn ${effectiveCompare === mode ? "lb-segmented-btn-active" : ""}`}
+                  data-compare-mode={mode}
+                  onClick={() => setCompareMode(mode)}
+                >
+                  <span>{label}</span>
+                </button>
+              ))}
+            </div>
+          )}
+          {canRenderHtml && (!isProposedActive || effectiveCompare === "after" || effectiveCompare === "before") && (
             <div className="lb-segmented" data-focus-html-toggle="" role="group" aria-label="Render mode">
               <button
                 type="button"
@@ -405,67 +505,255 @@ export const FocusView = memo(function FocusView({
         onPointerCancel={handlePointerUp}
       >
         <div ref={worldRef} className="lb-world lb-focus-world">
-          <div
-            className="lb-focus-frame-wrap"
-            style={{ width: frameWidth, height: frameHeight }}
-          >
-            <div className="lb-focus-frame">
-              {canRenderHtml && viewModeHtml && activeHtml ? (
-                <iframe
-                  key={activeHtml.hash}
-                  src={host.htmlUrl!(activeHtml.hash)}
-                  title={activeVariant ? `${screen.title} — ${activeVariant.label}` : screen.title}
-                  sandbox="allow-scripts allow-forms"
-                  className="lb-focus-iframe"
-                  data-liveboard-html-frame={screen.id}
-                  style={{ pointerEvents: activeTool === "select" ? "auto" : "none" }}
-                />
-              ) : (
+          {isProposedActive && effectiveCompare === "split" ? (
+            <div
+              className="lb-focus-frame-wrap"
+              style={{ width: frameWidth, height: frameHeight }}
+            >
+              <div
+                ref={splitFrameRef}
+                className="lb-focus-frame lb-diff-split-frame"
+                data-split-slider=""
+                data-split-pct={Math.round(splitPct)}
+              >
                 <img
-                  src={host.assetUrl(activeImage.hash)}
-                  alt={activeVariant ? `${screen.title} — ${activeVariant.label}` : screen.title}
+                  src={host.assetUrl(screen.image.hash)}
+                  alt={`${screen.title} — Before`}
                   width={frameWidth}
                   height={frameHeight}
                   decoding="async"
                   draggable={false}
-                  className="lb-artboard-img"
+                  className="lb-diff-split-layer"
+                  style={{ clipPath: `inset(0 ${100 - splitPct}% 0 0)` }}
                 />
-              )}
+                <img
+                  src={host.assetUrl(activeImage.hash)}
+                  alt={`${screen.title} — ${activeVariant?.label ?? "Proposed"}`}
+                  width={frameWidth}
+                  height={frameHeight}
+                  decoding="async"
+                  draggable={false}
+                  className="lb-diff-split-layer"
+                  style={{ clipPath: `inset(0 0 0 ${splitPct}%)` }}
+                />
+                <span className="lb-diff-corner lb-diff-corner-before">Before</span>
+                <span className="lb-diff-corner lb-diff-corner-after">
+                  {activeVariant?.label ?? "Proposed"}
+                </span>
+                <div
+                  className="lb-diff-split-divider"
+                  style={{ left: `${splitPct}%` }}
+                >
+                  <button
+                    type="button"
+                    className="lb-diff-split-handle"
+                    data-split-handle=""
+                    role="slider"
+                    aria-label="Drag to compare before and after"
+                    aria-valuemin={5}
+                    aria-valuemax={95}
+                    aria-valuenow={Math.round(splitPct)}
+                    onPointerDown={(e) => {
+                      e.stopPropagation();
+                      e.preventDefault();
+                      const btn = e.currentTarget;
+                      btn.setPointerCapture(e.pointerId);
+                      const updateFromClientX = (clientX: number) => {
+                        const rect = splitFrameRef.current?.getBoundingClientRect();
+                        if (!rect || rect.width <= 0) return;
+                        const pct = ((clientX - rect.left) / rect.width) * 100;
+                        setSplitPct(Math.max(5, Math.min(95, pct)));
+                      };
+                      const onMove = (ev: PointerEvent) => updateFromClientX(ev.clientX);
+                      const onUp = () => {
+                        btn.removeEventListener("pointermove", onMove);
+                        btn.removeEventListener("pointerup", onUp);
+                        btn.removeEventListener("pointercancel", onUp);
+                      };
+                      btn.addEventListener("pointermove", onMove);
+                      btn.addEventListener("pointerup", onUp);
+                      btn.addEventListener("pointercancel", onUp);
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === "ArrowLeft") {
+                        e.stopPropagation();
+                        e.preventDefault();
+                        setSplitPct((p) => Math.max(5, p - 5));
+                      } else if (e.key === "ArrowRight") {
+                        e.stopPropagation();
+                        e.preventDefault();
+                        setSplitPct((p) => Math.min(95, p + 5));
+                      }
+                    }}
+                  >
+                    <MoveHorizontal size={14} />
+                  </button>
+                </div>
+              </div>
+              <AnnotationOverlay
+                screen={screen}
+                annotations={annotations}
+                activeTool={activeTool}
+                drawColor={drawColor}
+                showResolved={showResolved}
+                host={host}
+              />
             </div>
-            <AnnotationOverlay
-              screen={screen}
-              annotations={annotations}
-              activeTool={activeTool}
-              drawColor={drawColor}
-              showResolved={showResolved}
-              host={host}
-            />
-          </div>
+          ) : isProposedActive && effectiveCompare === "side-by-side" ? (
+            <div
+              className="lb-diff-sbs"
+              data-diff-side-by-side=""
+              style={{ width: worldFitWidth, gap: sideBySideGap }}
+            >
+              <div className="lb-diff-sbs-col" style={{ width: frameWidth }}>
+                <div className="lb-diff-sbs-label">Before · Current</div>
+                <div className="lb-focus-frame" style={{ width: frameWidth, height: frameHeight }}>
+                  <img
+                    src={host.assetUrl(screen.image.hash)}
+                    alt={`${screen.title} — Before`}
+                    width={frameWidth}
+                    height={frameHeight}
+                    decoding="async"
+                    draggable={false}
+                    className="lb-artboard-img"
+                  />
+                </div>
+              </div>
+              <div className="lb-diff-sbs-col" style={{ width: frameWidth }}>
+                <div className="lb-diff-sbs-label lb-diff-sbs-label-after">
+                  After · {activeVariant?.label ?? "Proposed"}
+                </div>
+                <div
+                  className="lb-focus-frame lb-focus-frame-diff-change"
+                  style={{ width: frameWidth, height: frameHeight }}
+                >
+                  {canRenderHtml && viewModeHtml && activeHtml ? (
+                    <iframe
+                      key={activeHtml.hash}
+                      src={host.htmlUrl!(activeHtml.hash)}
+                      title={`${screen.title} — ${activeVariant?.label ?? "Proposed"}`}
+                      sandbox="allow-scripts allow-forms"
+                      className="lb-focus-iframe"
+                      data-liveboard-html-frame={screen.id}
+                      style={{ pointerEvents: activeTool === "select" ? "auto" : "none" }}
+                    />
+                  ) : (
+                    <img
+                      src={host.assetUrl(activeImage.hash)}
+                      alt={`${screen.title} — ${activeVariant?.label ?? "Proposed"}`}
+                      width={frameWidth}
+                      height={frameHeight}
+                      decoding="async"
+                      draggable={false}
+                      className="lb-artboard-img"
+                    />
+                  )}
+                </div>
+              </div>
+            </div>
+          ) : (
+            <div
+              className="lb-focus-frame-wrap"
+              style={{ width: frameWidth, height: frameHeight }}
+            >
+              <div
+                className={`lb-focus-frame ${isProposedActive && effectiveCompare === "after" ? "lb-focus-frame-diff-change" : ""}`}
+              >
+                {canRenderHtml && viewModeHtml && activeHtml ? (
+                  <iframe
+                    key={activeHtml.hash}
+                    src={host.htmlUrl!(activeHtml.hash)}
+                    title={activeVariant ? `${screen.title} — ${activeVariant.label}` : screen.title}
+                    sandbox="allow-scripts allow-forms"
+                    className="lb-focus-iframe"
+                    data-liveboard-html-frame={screen.id}
+                    style={{ pointerEvents: activeTool === "select" ? "auto" : "none" }}
+                  />
+                ) : (
+                  <img
+                    src={host.assetUrl(activeImage.hash)}
+                    alt={activeVariant ? `${screen.title} — ${activeVariant.label}` : screen.title}
+                    width={frameWidth}
+                    height={frameHeight}
+                    decoding="async"
+                    draggable={false}
+                    className="lb-artboard-img"
+                  />
+                )}
+              </div>
+              <AnnotationOverlay
+                screen={screen}
+                annotations={annotations}
+                activeTool={activeTool}
+                drawColor={drawColor}
+                showResolved={showResolved}
+                host={host}
+              />
+            </div>
+          )}
         </div>
 
         {states.length > 0 && (
           <aside
             className="lb-focus-state-rail"
             data-focus-state-rail=""
-            aria-label="Screen states"
+            aria-label="Screen states and proposals"
             onPointerDown={(e) => e.stopPropagation()}
           >
-            <div className="lb-state-rail-kicker">
-              <span>Next states</span>
-              <span>{states.length + 1}</span>
-            </div>
+            {proposedStates.length === 0 && (
+              <div className="lb-state-rail-head">
+                <span>States</span>
+                <span className="lb-state-rail-count">{states.length + 1}</span>
+              </div>
+            )}
             <button
               type="button"
               className={`lb-state-btn ${!activeVariant ? "lb-state-btn-active" : ""}`}
               data-focus-state-btn="default"
               onClick={() => onSelectState(null, null)}
             >
-              <span className="lb-state-btn-dot" aria-hidden="true" />
               <span className="lb-state-btn-text">
-                <span className="lb-state-btn-label">{screen.stateLabel || "Default"}</span>
+                <span className="lb-state-btn-label">
+                  {proposedStates.length > 0
+                    ? screen.stateLabel || "Current"
+                    : screen.stateLabel || "Default"}
+                </span>
               </span>
+              {!activeVariant && <Check size={12} className="lb-state-btn-check" aria-hidden="true" />}
             </button>
-            {states.map((st) => {
+            {proposedStates.map((st) => {
+              const isActive = activeVariant?.id === st.id;
+              return (
+                <button
+                  key={st.id}
+                  type="button"
+                  className={`lb-state-btn lb-state-btn-proposed ${isActive ? "lb-state-btn-proposed-active" : ""}`}
+                  data-focus-state-btn={st.id}
+                  data-state-kind="proposed"
+                  title={st.description ?? st.label}
+                  onClick={() => onSelectState(isActive ? null : st.id, st.targetScreenId ?? null)}
+                >
+                  <span className="lb-state-btn-main">
+                    <GitCompareArrows size={13} className="lb-state-btn-icon" aria-hidden="true" />
+                    <span className="lb-state-btn-text">
+                      <span className="lb-state-btn-label">{st.label}</span>
+                      {st.description && <span className="lb-state-btn-desc">{st.description}</span>}
+                    </span>
+                  </span>
+                  {isActive && <Check size={12} className="lb-state-btn-check" aria-hidden="true" />}
+                </button>
+              );
+            })}
+            {proposedStates.length > 0 && regularStates.length > 0 && (
+              <>
+                <div className="lb-state-sep" role="separator" />
+                <div className="lb-state-rail-head">
+                  <span>States</span>
+                  <span className="lb-state-rail-count">{regularStates.length}</span>
+                </div>
+              </>
+            )}
+            {regularStates.map((st) => {
               const isActive = activeVariant?.id === st.id;
               const isJump = Boolean(st.targetScreenId && !st.image && !st.html);
               return (
@@ -474,18 +762,20 @@ export const FocusView = memo(function FocusView({
                   type="button"
                   className={`lb-state-btn ${isActive ? "lb-state-btn-active" : ""}`}
                   data-focus-state-btn={st.id}
+                  data-state-kind="state"
                   title={st.description ?? st.label}
                   onClick={() => onSelectState(isActive ? null : st.id, st.targetScreenId ?? null)}
                 >
-                  {isJump ? (
-                    <ArrowUpRight size={13} className="lb-state-btn-icon" aria-hidden="true" />
-                  ) : (
-                    <span className="lb-state-btn-dot" aria-hidden="true" />
-                  )}
-                  <span className="lb-state-btn-text">
-                    <span className="lb-state-btn-label">{st.label}</span>
-                    {st.description && <span className="lb-state-btn-desc">{st.description}</span>}
+                  <span className="lb-state-btn-main">
+                    {isJump && (
+                      <ArrowUpRight size={13} className="lb-state-btn-icon" aria-hidden="true" />
+                    )}
+                    <span className="lb-state-btn-text">
+                      <span className="lb-state-btn-label">{st.label}</span>
+                      {st.description && <span className="lb-state-btn-desc">{st.description}</span>}
+                    </span>
                   </span>
+                  {isActive && <Check size={12} className="lb-state-btn-check" aria-hidden="true" />}
                 </button>
               );
             })}
@@ -493,10 +783,16 @@ export const FocusView = memo(function FocusView({
         )}
       </div>
 
-      {screen.note && (
-        <div className="lb-focus-note" data-focus-note="">
-          {screen.note}
+      {proposalSummary ? (
+        <div className="lb-focus-note lb-focus-proposal-note" data-focus-proposal-summary="">
+          {proposalSummary}
         </div>
+      ) : (
+        screen.note && (
+          <div className="lb-focus-note" data-focus-note="">
+            {screen.note}
+          </div>
+        )
       )}
     </div>
   );

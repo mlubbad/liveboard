@@ -128,9 +128,11 @@ export class CameraController {
       world.style.transform = `translate3d(${x}px, ${y}px, 0) scale(${zoom})`;
       // Screen-legible label & bubble scaling (pure CSS vars — zero React re-renders).
       const labelScale = Math.min(3.0, Math.max(1, 0.9 / zoom));
+      const railScale = Math.min(1.45, Math.max(1, 0.9 / zoom));
       const sectionScale = Math.min(2.6, Math.max(1, 0.85 / zoom));
       const bubbleScale = Math.min(2.8, Math.max(1, 0.92 / zoom));
       world.style.setProperty("--lb-label-scale", labelScale.toFixed(3));
+      world.style.setProperty("--lb-rail-scale", railScale.toFixed(3));
       world.style.setProperty("--lb-section-scale", sectionScale.toFixed(3));
       world.style.setProperty("--lb-bubble-scale", bubbleScale.toFixed(3));
       world.dataset.cameraZoom = String(Number(zoom.toFixed(4)));

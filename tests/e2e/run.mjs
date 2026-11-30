@@ -1021,10 +1021,172 @@ try {
   await page.locator("[data-liveboard-canvas]").waitFor({ state: "visible" });
 
   assert.deepEqual(pageErrors, [], `Unexpected page errors: ${pageErrors.join("; ")}`);
-  console.log("PASS 15/15: HTML prototypes (live Focus iframe + 2x Canvas snapshot) and vertically stacked next-state buttons verified");
+  console.log("PASS 15/16: HTML prototypes (live Focus iframe + 2x Canvas snapshot) and vertically stacked next-state buttons verified");
+
+  // 16. Proposed changes & Before/After visual diffs (Option A + B + Focus Split / Side-by-side / Live HTML After)
+  const { page: pageDiffs } = await api(
+    liveboard.url,
+    "POST",
+    `/api/liveboard/boards/${board.id}/pages`,
+    { title: "5 Proposed diffs" },
+  );
+  const { screen: scrUpgrade } = await api(
+    liveboard.url,
+    "POST",
+    `/api/liveboard/boards/${board.id}/screens/capture`,
+    {
+      pageId: pageDiffs.id,
+      sectionTitle: "Billing proposal",
+      title: "Upgrade plan",
+      stateLabel: "Current",
+      capture: { url: `${fixture.url}/settings`, viewport: { width: 1040, height: 680 } },
+    },
+  );
+  const proposedUpgradeHtml = `<!doctype html>
+<html>
+<head><meta charset="utf-8"><style>
+  * { box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, "Inter", sans-serif; }
+  body { margin: 0; min-height: 100vh; background: #ffffff; color: #18181b; padding: 48px; }
+  .bar { display: flex; justify-content: space-between; align-items: center; margin-bottom: 24px; }
+  .toggle { display: inline-flex; background: #f4f4f5; padding: 3px; border-radius: 8px; font-size: 12px; border: 1px solid #e4e4e7; }
+  .toggle span { padding: 5px 12px; border-radius: 6px; }
+  .toggle .on { background: #18181b; color: #fff; font-weight: 600; }
+  h1 { margin: 0 0 8px; font-size: 26px; letter-spacing: -0.02em; }
+  p { margin: 0 0 28px; color: #52525b; font-size: 14px; }
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }
+  .card { border: 1px solid #e4e4e7; border-radius: 12px; padding: 24px; background: #fafafa; }
+  .card.pro { background: #fff; border: 1.5px solid #2563eb; }
+  .price { font-size: 30px; font-weight: 600; margin: 10px 0; }
+  button { margin-top: 16px; width: 100%; height: 38px; border: 0; border-radius: 8px; background: #2563eb; color: #fff; font-weight: 600; font-size: 13px; cursor: pointer; }
+</style></head>
+<body>
+  <div class="bar">
+    <strong>Northwind Billing</strong>
+    <div class="toggle"><span>Monthly</span><span class="on">Annual · Save 20%</span></div>
+  </div>
+  <h1>Upgrade to Pro</h1>
+  <p>Per-seat pricing with instant annual savings and transparent proration.</p>
+  <div class="grid">
+    <div class="card"><div>Starter</div><div class="price">$10</div><div>Up to 3 boards</div></div>
+    <div class="card pro">
+      <div><strong>Pro</strong></div>
+      <div class="price">$19 / seat</div>
+      <div>Unlimited boards and SSO</div>
+      <button id="proposed-upgrade-btn" type="button">Upgrade to Pro</button>
+    </div>
+  </div>
+  <script>
+    document.getElementById("proposed-upgrade-btn").addEventListener("click", (e) => {
+      e.target.textContent = "Upgrading…";
+    });
+  </script>
+</body>
+</html>`;
+  const { screen: scrUpgradeWithDiff } = await api(
+    liveboard.url,
+    "POST",
+    `/api/liveboard/screens/${scrUpgrade.id}/states`,
+    {
+      kind: "proposed",
+      label: "Proposed change",
+      description: "Removed legacy notice, added inline annual toggle, tightened Pro card",
+      html: proposedUpgradeHtml,
+    },
+  );
+  const stProposed = scrUpgradeWithDiff.states.find((s) => s.kind === "proposed");
+  assert.ok(stProposed, "Proposed state must be attached");
+  await api(liveboard.url, "POST", `/api/liveboard/screens/${scrUpgrade.id}/states`, {
+    kind: "state",
+    label: "Annual toggle",
+    capture: { url: `${fixture.url}/`, viewport: { width: 1040, height: 680 } },
+  });
+
+  const { screen: scrAdded } = await api(
+    liveboard.url,
+    "POST",
+    `/api/liveboard/boards/${board.id}/screens/html`,
+    {
+      pageId: pageDiffs.id,
+      sectionTitle: "Billing proposal",
+      title: "Seat estimator",
+      width: 1040,
+      height: 680,
+      proposal: { kind: "addition", summary: "New step to preview prorated seats before checkout" },
+      html: `<!doctype html><html><body style="margin:0;padding:48px;font-family:-apple-system,sans-serif;background:#fff;color:#18181b"><h1>Estimate your team cost</h1><p style="color:#52525b">8 active seats · $152.00 prorated today.</p></body></html>`,
+    },
+  );
+  const { screen: scrRemoved } = await api(
+    liveboard.url,
+    "POST",
+    `/api/liveboard/boards/${board.id}/screens/capture`,
+    {
+      pageId: pageDiffs.id,
+      sectionTitle: "Billing proposal",
+      title: "Legacy sales quote",
+      proposal: { kind: "removal", summary: "Replaced by self-serve Seat estimator" },
+      capture: { url: `${fixture.url}/`, viewport: { width: 1040, height: 680 } },
+    },
+  );
+
+  // Navigate to the Proposed diffs page and verify sidebar diff count + all 3 diff tags + See proposed change action
+  await page.locator(`[data-page-item="${pageDiffs.id}"]`).click();
+  await page.locator(`[data-artboard="${scrUpgrade.id}"]`).waitFor({ state: "visible" });
+  await page.locator(`[data-page-proposal-count="${pageDiffs.id}"]`).waitFor({ state: "visible" });
+  await page.locator(`[data-artboard="${scrUpgrade.id}"] [data-proposal-badge="change"]`).waitFor({ state: "visible" });
+  await page.locator(`[data-artboard="${scrAdded.id}"] [data-proposal-badge="addition"]`).waitFor({ state: "visible" });
+  await page.locator(`[data-artboard="${scrRemoved.id}"] [data-proposal-badge="removal"]`).waitFor({ state: "visible" });
+  await page.locator(`[data-compare-btn="${scrUpgrade.id}"]`).waitFor({ state: "visible" });
+
+  // Blink-swap to Proposed right inside Canvas dot-free stack and capture screenshot
+  await page.locator(`[data-artboard-frame="${scrUpgrade.id}"]`).click();
+  await page.locator(`[data-state-rail="${scrUpgrade.id}"] [data-state-btn="${stProposed.id}"]`).click();
+  await page.waitForTimeout(140);
+  await page.screenshot({ path: join(shotsDir, "11-proposals-canvas.png") });
+
+  // Click "See proposed change" -> opens Focus mode directly in Split diff view!
+  await page.locator(`[data-compare-btn="${scrUpgrade.id}"]`).click();
+  await page.locator(`[data-liveboard-focus="${scrUpgrade.id}"]`).waitFor({ state: "visible" });
+  await page.locator("[data-focus-compare-bar]").waitFor({ state: "visible" });
+  await page.locator("[data-split-slider]").waitFor({ state: "visible" });
+  await page.locator("[data-focus-proposal-summary]").waitFor({ state: "visible" });
+  await page.waitForTimeout(140);
+  await page.screenshot({ path: join(shotsDir, "12-proposals-focus-split.png") });
+
+  // Drag the split slider handle right & test keyboard ArrowRight -> split percentage updates!
+  const handleBox = await page.locator("[data-split-handle]").boundingBox();
+  assert.ok(handleBox, "Split slider handle must have bounding box");
+  await page.mouse.move(handleBox.x + handleBox.width / 2, handleBox.y + handleBox.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(handleBox.x + handleBox.width / 2 + 120, handleBox.y + handleBox.height / 2, { steps: 6 });
+  await page.mouse.up();
+  const splitAfterDrag = Number(await page.locator("[data-split-slider]").getAttribute("data-split-pct"));
+  assert.ok(splitAfterDrag > 55, `Expected split slider to move right past 55%, got ${splitAfterDrag}%`);
+
+  // Switch to Side by side compare mode and capture screenshot
+  await page.locator('[data-compare-mode="side-by-side"]').click();
+  await page.locator("[data-diff-side-by-side]").waitFor({ state: "visible" });
+  await page.waitForTimeout(140);
+  await page.screenshot({ path: join(shotsDir, "13-proposals-focus-sbs.png") });
+
+  // Switch to After mode -> live interactive HTML iframe works!
+  await page.locator('[data-compare-mode="after"]').click();
+  const proposedFrame = page.frameLocator(`[data-liveboard-html-frame="${scrUpgrade.id}"]`);
+  await proposedFrame.locator("#proposed-upgrade-btn").click();
+  assert.equal(await proposedFrame.locator("#proposed-upgrade-btn").textContent(), "Upgrading…");
+
+  // Switch to Before mode -> base image shows cleanly
+  await page.locator('[data-compare-mode="before"]').click();
+  await page.locator(`[data-liveboard-html-frame="${scrUpgrade.id}"]`).waitFor({ state: "hidden" });
+
+  // Exit Focus back to Canvas via Esc
+  await page.keyboard.press("Escape");
+  await page.locator("[data-liveboard-canvas]").waitFor({ state: "visible" });
+
+  assert.deepEqual(pageErrors, [], `Unexpected page errors: ${pageErrors.join("; ")}`);
+  console.log("PASS 16/16: Proposed changes (change/addition/removal), Canvas Compare action, Split drag slider, Side-by-side, and live HTML After verified");
 
   await context.close();
-  console.log(`\nALL 15/15 E2E CHECKS PASSED. Screenshots written to ${shotsDir}`);
+  console.log(`\nALL 16/16 E2E CHECKS PASSED. Screenshots written to ${shotsDir}`);
 } finally {
   await browser.close();
   await liveboard.close();

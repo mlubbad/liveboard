@@ -243,13 +243,16 @@ try {
     name: LIVEBOARD_MCP_TOOLS.ADD_SCREEN_STATE,
     arguments: {
       screenId: htmlScreenId,
-      label: "Click Share",
-      description: "Opens share dialog",
+      kind: "proposed",
+      label: "Proposed change",
+      description: "Opens simplified share dialog",
       html: `<!doctype html><html><body style="margin:0;padding:32px;font-family:sans-serif;background:#111;color:#fff"><h2>Share dialog open</h2></body></html>`,
     },
   });
   assert.equal(stateRes.isError, undefined);
   assert.equal(stateRes.structuredContent.screen.states.length, 1);
+  assert.equal(stateRes.structuredContent.screen.states[0].kind, "proposed");
+  assert.equal(stateRes.structuredContent.screen.proposal.kind, "change");
 
   const jumpStateRes = await modernClient.callTool({
     name: LIVEBOARD_MCP_TOOLS.ADD_SCREEN_STATE,
@@ -262,7 +265,7 @@ try {
   assert.equal(jumpStateRes.isError, undefined);
   assert.equal(jumpStateRes.structuredContent.screen.states.length, 2);
 
-  // Confirm liveboard_get_board reports isHtml and states on the HTML screen
+  // Confirm liveboard_get_board reports isHtml, proposal, and state kinds on the HTML screen
   const boardSummaryRes = await modernClient.callTool({
     name: LIVEBOARD_MCP_TOOLS.GET_BOARD,
     arguments: { boardId, pageId: pg2.id },
@@ -271,8 +274,10 @@ try {
     .flatMap((s) => s.screens)
     .find((s) => s.id === htmlScreenId);
   assert.equal(protoEntry.isHtml, true);
+  assert.equal(protoEntry.proposal.kind, "change");
   assert.equal(protoEntry.states.length, 2);
-  assert.equal(protoEntry.states[0].label, "Click Share");
+  assert.equal(protoEntry.states[0].label, "Proposed change");
+  assert.equal(protoEntry.states[0].kind, "proposed");
   assert.equal(protoEntry.states[1].targetScreenId, screenId);
 
   // View full screen image

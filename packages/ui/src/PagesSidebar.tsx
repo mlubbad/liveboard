@@ -26,6 +26,7 @@ export interface PageNavEntry {
   readonly sections: readonly Section[];
   readonly screenCount: number;
   readonly openAnnotationCount: number;
+  readonly proposalCount: number;
 }
 
 /** Explicit inline page-creation form state — never inferred from booleans. */
@@ -260,6 +261,15 @@ export function PagesSidebar({
                 </span>
                 <span className="lb-sidebar-page-title">{entry.page.title}</span>
                 <span className="lb-sidebar-page-meta">
+                  {entry.proposalCount > 0 && (
+                    <span
+                      className="lb-sidebar-diff-count"
+                      data-page-proposal-count={entry.page.id}
+                      title={`${entry.proposalCount} proposed ${entry.proposalCount === 1 ? "change" : "changes"}`}
+                    >
+                      {entry.proposalCount} {entry.proposalCount === 1 ? "diff" : "diffs"}
+                    </span>
+                  )}
                   {entry.openAnnotationCount > 0 && (
                     <span
                       className="lb-sidebar-anno-pill"
@@ -426,7 +436,16 @@ export function PagesSidebar({
                     </span>
                   ) : (
                     <>
-                      {entry.openAnnotationCount > 0 && (
+                      {entry.proposalCount > 0 && (
+                    <span
+                      className="lb-sidebar-diff-count"
+                      data-page-proposal-count={entry.page.id}
+                      title={`${entry.proposalCount} proposed ${entry.proposalCount === 1 ? "change" : "changes"}`}
+                    >
+                      {entry.proposalCount} {entry.proposalCount === 1 ? "diff" : "diffs"}
+                    </span>
+                  )}
+                  {entry.openAnnotationCount > 0 && (
                         <span
                           className="lb-sidebar-anno-pill"
                           title={`${entry.openAnnotationCount} open ${entry.openAnnotationCount === 1 ? "comment" : "comments"}`}

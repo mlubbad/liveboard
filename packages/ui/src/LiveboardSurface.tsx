@@ -39,7 +39,7 @@ import {
 import { allOrderedScreens, CanvasView, type CanvasHandle } from "./CanvasView";
 import { AgentIcon } from "./AgentIcons";
 import { ConnectAgentsModal } from "./ConnectAgentsModal";
-import { FocusView } from "./FocusView";
+import { FocusView, type FocusCompareMode } from "./FocusView";
 import { PagesSidebar, type PageNavEntry } from "./PagesSidebar";
 import { MARKUP_COLORS, ToolPill } from "./ToolPill";
 
@@ -165,6 +165,7 @@ export function LiveboardSurface({
   const [activeStateByScreen, setActiveStateByScreen] = useState<
     Readonly<Record<string, string | null>>
   >({});
+  const [focusCompareMode, setFocusCompareMode] = useState<FocusCompareMode | null>(null);
 
   const canvasHandleRef = useRef<CanvasHandle | null>(null);
   const zoomReadoutRef = useRef<HTMLSpanElement | null>(null);
@@ -383,15 +384,19 @@ export function LiveboardSurface({
     const activeScreens = snapshot.screens.filter((s) => s.deletedAt === null);
     return pages.map((page) => {
       if (isDividerPage(page)) {
-        return { page, sections: [], screenCount: 0, openAnnotationCount: 0 };
+        return { page, sections: [], screenCount: 0, openAnnotationCount: 0, proposalCount: 0 };
       }
       const sections = orderedSectionsForPage(snapshot, page.id);
       const sectionIds = new Set(sections.map((s) => s.id));
       let screenCount = 0;
       let openAnnotationCount = 0;
+      let proposalCount = 0;
       for (const sc of activeScreens) {
         if (!sectionIds.has(sc.sectionId)) continue;
         screenCount += 1;
+        if (sc.proposal || (sc.states ?? []).some((st) => st.kind === "proposed")) {
+          proposalCount += 1;
+        }
         const anns = annotationsByScreen.get(sc.id);
         if (anns) {
           for (const a of anns) {
@@ -399,7 +404,7 @@ export function LiveboardSurface({
           }
         }
       }
-      return { page, sections, screenCount, openAnnotationCount };
+      return { page, sections, screenCount, openAnnotationCount, proposalCount };
     });
   }, [annotationsByScreen, pages, snapshot]);
 
@@ -571,10 +576,22 @@ export function LiveboardSurface({
 
   const handleFocusScreen = useCallback((screenId: string, returnCamera: Camera) => {
     setSelectedScreenId(screenId);
+    setFocusCompareMode(null);
     setViewMode({ kind: "focus", screenId, returnCamera });
   }, []);
 
+  const handleCompareProposed = useCallback(
+    (screenId: string, stateId: string, returnCamera: Camera) => {
+      setSelectedScreenId(screenId);
+      setActiveStateByScreen((prev) => ({ ...prev, [screenId]: stateId }));
+      setFocusCompareMode("split");
+      setViewMode({ kind: "focus", screenId, returnCamera });
+    },
+    [],
+  );
+
   const handleExitFocus = useCallback(() => {
+    setFocusCompareMode(null);
     setViewMode((prev) => {
       if (prev.kind === "focus") {
         setRestoredCamera(prev.returnCamera);
@@ -913,6 +930,7 @@ export function LiveboardSurface({
                   handleRef={canvasHandleRef}
                   onSelectScreen={setSelectedScreenId}
                   onFocusScreen={handleFocusScreen}
+                  onCompareProposed={handleCompareProposed}
                   onSelectScreenState={handleSelectScreenState}
                 />
 
@@ -1006,6 +1024,7 @@ export function LiveboardSurface({
                 screen={focusedScreen}
                 screens={orderedScreens}
                 activeStateId={activeStateByScreen[focusedScreen.id] ?? null}
+                initialCompareMode={focusCompareMode}
                 annotations={annotationsByScreen.get(focusedScreen.id) ?? []}
                 activity={activityByScreen.get(focusedScreen.id) ?? null}
                 activeTool={activeTool}

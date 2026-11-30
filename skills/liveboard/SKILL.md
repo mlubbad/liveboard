@@ -29,7 +29,7 @@ Before starting, make sure Liveboard is running locally. If connecting to the Li
 
 - Prefer `liveboard_capture_screen` for running `http://localhost` apps; use Playwright `steps` (`click`, `fill`, `hover`, `press`, `wait`), `theme` (`light` / `dark`), and explicit `width`/`height` (`1440×900` desktop, `390×844` mobile) to capture real interactive states.
 - Use `liveboard_write_html` to place self-contained HTML mockups and interactive prototypes directly onto any Page or Storyboard (Liveboard auto-renders a crisp 2× snapshot for 60 fps canvas navigation and serves the live interactive HTML in Focus mode).
-- Use `liveboard_add_screen_state` to attach clickable next-state action buttons (`"Click Share"`, `"Card declined"`, `"Empty state"`, or a jump to `targetScreenId`) onto any PNG or HTML screen instead of duplicating screens into a messy cyclic graph.
+- Use `liveboard_add_screen_state` to attach clickable next-state action buttons (`kind: "state"`, e.g. `"Click Share"`, `"Card declined"`, or a jump to `targetScreenId`) OR before-vs-after proposed diffs (`kind: "proposed"`, enabling Canvas `See proposed change` + Focus `Before | Split | Side by side | After` compare) onto any PNG or HTML screen. Pass `proposalKind: "addition"` or `"removal"` when proposing net-new or retired screens/beats.
 - Use `liveboard_upload_screen` with a local `filePath` (never inline base64) for native macOS/iOS/Android screenshots or external captures.
 - Reuse the same `sectionTitle` within a Page or Storyboard so related screens or consecutive storyboard beats stay grouped in one section.
 

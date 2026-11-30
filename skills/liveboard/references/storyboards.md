@@ -46,10 +46,11 @@ Whenever meaningful automated work happens between screens (sending an email, mi
 
 Liveboard renders system beats as dashed cards vertically centered in the strip so human UI moments and automated work never blur together.
 
-### Branches & per-screen next states
+### Branches, next states & proposed diffs
 
 - For major divergent workflow paths, put them in a second `sectionTitle` on the same Storyboard (for example `"Branch · Expired link"` or `"Branch · Card declined"`), optionally tagging beats with `branchLabel`.
-- For local interactive sub-states on a single beat (open dropdown, validation error, confirmation modal, empty state), attach them directly to that beat with `liveboard_add_screen_state` instead of duplicating the beat — Liveboard shows a clean vertical stack of action buttons right on the screen when zoomed close and in Focus mode.
+- For local interactive sub-states on a single beat (open dropdown, validation error, confirmation modal, empty state), attach them directly to that beat with `liveboard_add_screen_state` (`kind: "state"`) instead of duplicating the beat.
+- When proposing a redesign or workflow change, attach the proposed screen directly to the existing beat with `liveboard_add_screen_state({ kind: "proposed", label: "Proposed change", description: "..." })`, and tag any net-new or retired beats with `proposalKind: "addition"` or `proposalKind: "removal"`.
 
 ## 3. Gotchas to avoid
 

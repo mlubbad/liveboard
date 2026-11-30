@@ -18,6 +18,8 @@ import {
   type Point,
   type Screen,
   type ScreenActivity,
+  type ScreenProposal,
+  type ScreenStateKind,
   type StoryboardBeatMeta,
   type ThemeMode,
   type ViewerFocus,
@@ -192,6 +194,7 @@ export async function startLiveboardServer(
       readonly commit?: string | null;
       readonly note?: string | null;
       readonly beat?: StoryboardBeatMeta | null;
+      readonly proposal?: ScreenProposal | null;
       readonly position?: Point | null;
       readonly capture: CaptureSpec;
     },
@@ -230,6 +233,7 @@ export async function startLiveboardServer(
         commit: body.commit ?? null,
         note: body.note ?? null,
         beat: body.beat ?? null,
+        proposal: body.proposal ?? null,
         position: body.position ?? null,
         image: {
           hash,
@@ -385,6 +389,7 @@ export async function startLiveboardServer(
         theme: input.theme ?? null,
         note: input.note ?? null,
         beat: input.beat ?? null,
+        proposal: input.proposal ?? null,
         image: {
           hash,
           naturalWidth,
@@ -421,6 +426,7 @@ export async function startLiveboardServer(
           transitionLabel: input.transitionLabel ?? null,
           branchLabel: input.branchLabel ?? null,
         },
+        proposal: input.proposal ?? null,
         image: {
           hash: "",
           naturalWidth: 560,
@@ -467,6 +473,7 @@ export async function startLiveboardServer(
           theme: input.theme ?? null,
           note: input.note ?? null,
           beat: input.beat ?? null,
+          proposal: input.proposal ?? null,
           image: {
             hash: pngHash,
             naturalWidth: rendered.naturalWidth,
@@ -557,6 +564,7 @@ export async function startLiveboardServer(
 
       const screen = store.upsertScreenState(screenId, {
         id: input.id,
+        kind: input.kind,
         label: input.label,
         description: input.description ?? null,
         image,
@@ -942,6 +950,7 @@ export async function startLiveboardServer(
         commit: typeof body.commit === "string" ? body.commit : null,
         note: typeof body.note === "string" ? body.note : null,
         beat: parseBeatMeta(body.beat),
+        proposal: parseProposal(body.proposal),
         position: isPoint(body.position) ? body.position : null,
         capture: spec as CaptureSpec,
       });
@@ -967,6 +976,7 @@ export async function startLiveboardServer(
         description: typeof body.description === "string" ? body.description : null,
         transitionLabel: typeof body.transitionLabel === "string" ? body.transitionLabel : null,
         branchLabel: typeof body.branchLabel === "string" ? body.branchLabel : null,
+        proposal: parseProposal(body.proposal),
       });
       sendJson(res, 201, resBeat);
       return;
@@ -996,6 +1006,7 @@ export async function startLiveboardServer(
         theme: body.theme === "light" || body.theme === "dark" ? (body.theme as ThemeMode) : undefined,
         note: typeof body.note === "string" ? body.note : undefined,
         beat: parseBeatMeta(body.beat),
+        proposal: parseProposal(body.proposal),
       });
       sendJson(res, 201, resHtml);
       return;
@@ -1032,6 +1043,7 @@ export async function startLiveboardServer(
             : undefined;
       const resState = await mcpBackend.addScreenState(screenId, {
         id: typeof body.id === "string" ? body.id : undefined,
+        kind: body.kind === "proposed" ? ("proposed" as ScreenStateKind) : "state",
         label: body.label.trim(),
         description: typeof body.description === "string" ? body.description : null,
         html: typeof body.html === "string" ? body.html : undefined,
@@ -1119,6 +1131,7 @@ export async function startLiveboardServer(
         commit: typeof body.commit === "string" ? body.commit : null,
         note: typeof body.note === "string" ? body.note : null,
         beat: parseBeatMeta(body.beat),
+        proposal: parseProposal(body.proposal),
         position: isPoint(body.position) ? body.position : null,
         image: {
           hash,
@@ -1408,4 +1421,15 @@ function parseBeatMeta(value: unknown): StoryboardBeatMeta | null {
       ? raw.branchLabel.trim()
       : null;
   return { kind, transitionLabel, branchLabel };
+}
+
+function parseProposal(value: unknown): ScreenProposal | null {
+  if (!value || typeof value !== "object") return null;
+  const raw = value as Record<string, unknown>;
+  if (raw.kind !== "change" && raw.kind !== "addition" && raw.kind !== "removal") {
+    return null;
+  }
+  const summary =
+    typeof raw.summary === "string" && raw.summary.trim() ? raw.summary.trim() : null;
+  return { kind: raw.kind, summary };
 }

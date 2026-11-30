@@ -2,13 +2,14 @@
 // (80 px Paper gaps), driven by CameraController with ZERO React re-renders during pan/zoom.
 
 import { memo, useCallback, useEffect, useRef } from "react";
-import { ArrowUpRight, ExternalLink, Maximize2, RefreshCw } from "lucide-react";
+import { ArrowUpRight, Check, ExternalLink, GitCompareArrows, Maximize2, RefreshCw } from "lucide-react";
 import {
   fitCamera,
   type ActiveTool,
   type BoardLayout,
   type Camera,
   type LiveboardHost,
+  type ProposalKind,
   type Screen,
   type ScreenActivity,
   type ScreenAnnotation,
@@ -34,6 +35,17 @@ type CanvasGesture =
 
 const EMPTY_STATES: readonly ScreenStateVariant[] = [];
 
+function proposalBadgeLabel(kind: ProposalKind): string {
+  switch (kind) {
+    case "addition":
+      return "Proposed addition";
+    case "removal":
+      return "Proposed removal";
+    case "change":
+      return "Proposed change";
+  }
+}
+
 const ArtboardCard = memo(function ArtboardCard({
   item,
   beatNumber,
@@ -47,6 +59,7 @@ const ArtboardCard = memo(function ArtboardCard({
   selected,
   onSelect,
   onFocus,
+  onCompareProposed,
   onSelectState,
   onOpenExternal,
 }: {
@@ -62,28 +75,39 @@ const ArtboardCard = memo(function ArtboardCard({
   selected: boolean;
   onSelect: (screenId: string) => void;
   onFocus: (screenId: string) => void;
+  onCompareProposed: (screenId: string, stateId: string) => void;
   onSelectState: (screenId: string, stateId: string | null, targetScreenId?: string | null) => void;
   onOpenExternal?: (url: string) => void;
 }) {
   const { screen, rect } = item;
   const states = screen.states ?? EMPTY_STATES;
+  const proposedStates = states.filter((s) => s.kind === "proposed");
+  const regularStates = states.filter((s) => s.kind !== "proposed");
+  const firstProposed = proposedStates[0] ?? null;
+  const proposalKind: ProposalKind | null =
+    screen.proposal?.kind ?? (proposedStates.length > 0 ? "change" : null);
   const activeVariant = activeStateId ? states.find((s) => s.id === activeStateId) ?? null : null;
   const displayHash = activeVariant?.image?.hash ?? screen.image.hash;
   const assetUrl = displayHash ? host.assetUrl(displayHash) : "";
   const isHtml = Boolean(activeVariant?.html ?? screen.html);
-  const metaBadge = activeVariant?.label ?? screen.beat?.branchLabel ?? screen.stateLabel ?? screen.persona;
+  const metaBadge =
+    activeVariant?.kind === "proposed"
+      ? null
+      : (activeVariant?.label ?? screen.beat?.branchLabel ?? screen.stateLabel ?? screen.persona);
   const compact = rect.width < 520;
   const isSystemBeat = screen.beat?.kind === "system" && !screen.image.hash;
   const stepLabel =
     typeof beatNumber === "number" ? String(beatNumber).padStart(2, "0") : null;
+  const diffClass = proposalKind ? `lb-artboard-diff-${proposalKind}` : "";
 
   if (isSystemBeat) {
     return (
       <div
-        className={`lb-artboard lb-system-beat ${selected ? "lb-artboard-selected" : ""}`}
+        className={`lb-artboard lb-system-beat ${selected ? "lb-artboard-selected" : ""} ${diffClass}`}
         data-artboard={screen.id}
         data-system-beat={screen.id}
         data-section-id={screen.sectionId}
+        data-proposal-kind={proposalKind ?? undefined}
         style={{
           left: rect.x,
           top: rect.y,
@@ -103,6 +127,14 @@ const ArtboardCard = memo(function ArtboardCard({
               </span>
             )}
             <span className="lb-system-beat-kicker">Behind the scenes</span>
+            {proposalKind && (
+              <span
+                className={`lb-diff-tag lb-diff-tag-${proposalKind}`}
+                data-proposal-badge={proposalKind}
+              >
+                {proposalBadgeLabel(proposalKind)}
+              </span>
+            )}
             {screen.beat?.branchLabel && (
               <span className="lb-artboard-pill">{screen.beat.branchLabel}</span>
             )}
@@ -126,9 +158,10 @@ const ArtboardCard = memo(function ArtboardCard({
 
   return (
     <div
-      className={`lb-artboard ${selected ? "lb-artboard-selected" : ""} ${compact ? "lb-artboard-compact" : ""} ${activity ? "lb-artboard-working" : ""}`}
+      className={`lb-artboard ${selected ? "lb-artboard-selected" : ""} ${compact ? "lb-artboard-compact" : ""} ${activity ? "lb-artboard-working" : ""} ${diffClass}`}
       data-artboard={screen.id}
       data-section-id={screen.sectionId}
+      data-proposal-kind={proposalKind ?? undefined}
       style={{
         left: rect.x,
         top: rect.y,
@@ -144,6 +177,14 @@ const ArtboardCard = memo(function ArtboardCard({
             </span>
           )}
           <span className="lb-artboard-title">{screen.title}</span>
+          {proposalKind && (
+            <span
+              className={`lb-diff-tag lb-diff-tag-${proposalKind}`}
+              data-proposal-badge={proposalKind}
+            >
+              {proposalBadgeLabel(proposalKind)}
+            </span>
+          )}
           {isHtml && (
             <span className="lb-html-badge" data-html-badge={screen.id}>
               HTML
@@ -158,7 +199,22 @@ const ArtboardCard = memo(function ArtboardCard({
           {metaBadge && <span className="lb-artboard-pill">{metaBadge}</span>}
           {screen.route && <span className="lb-artboard-route">{screen.route}</span>}
         </div>
-        <div className="lb-artboard-actions">
+        <div className={`lb-artboard-actions ${firstProposed ? "lb-artboard-actions-visible" : ""}`}>
+          {firstProposed && (
+            <button
+              type="button"
+              className="lb-chip-btn lb-compare-btn"
+              data-compare-btn={screen.id}
+              title="Compare before and after in Focus mode"
+              onClick={(e) => {
+                e.stopPropagation();
+                onCompareProposed(screen.id, firstProposed.id);
+              }}
+            >
+              <GitCompareArrows size={12} />
+              <span>Compare</span>
+            </button>
+          )}
           {screen.captureSpec && host.recaptureScreen && (
             <button
               type="button"
@@ -246,20 +302,49 @@ const ArtboardCard = memo(function ArtboardCard({
           onPointerDown={(e) => e.stopPropagation()}
           onClick={(e) => e.stopPropagation()}
         >
-          <div className="lb-state-rail-kicker">
-            <span>States</span>
-            <span>{states.length + 1}</span>
-          </div>
+          {proposedStates.length === 0 && (
+            <div className="lb-state-rail-head">
+              <span>States</span>
+              <span className="lb-state-rail-count">{states.length + 1}</span>
+            </div>
+          )}
           <button
             type="button"
             className={`lb-state-btn ${!activeVariant ? "lb-state-btn-active" : ""}`}
             data-state-btn="default"
             onClick={() => onSelectState(screen.id, null, null)}
           >
-            <span className="lb-state-btn-dot" aria-hidden="true" />
-            <span className="lb-state-btn-label">{screen.stateLabel || "Default"}</span>
+            <span className="lb-state-btn-label">
+              {proposedStates.length > 0 ? screen.stateLabel || "Current" : screen.stateLabel || "Default"}
+            </span>
+            {!activeVariant && <Check size={12} className="lb-state-btn-check" aria-hidden="true" />}
           </button>
-          {states.map((st) => {
+          {proposedStates.map((st) => {
+            const isActive = activeVariant?.id === st.id;
+            return (
+              <button
+                key={st.id}
+                type="button"
+                className={`lb-state-btn lb-state-btn-proposed ${isActive ? "lb-state-btn-proposed-active" : ""}`}
+                data-state-btn={st.id}
+                data-state-kind="proposed"
+                title={st.description ?? st.label}
+                onClick={() =>
+                  onSelectState(screen.id, isActive ? null : st.id, st.targetScreenId ?? null)
+                }
+              >
+                <span className="lb-state-btn-main">
+                  <GitCompareArrows size={12} className="lb-state-btn-icon" aria-hidden="true" />
+                  <span className="lb-state-btn-label">{st.label}</span>
+                </span>
+                {isActive && <Check size={12} className="lb-state-btn-check" aria-hidden="true" />}
+              </button>
+            );
+          })}
+          {proposedStates.length > 0 && regularStates.length > 0 && (
+            <div className="lb-state-sep" role="separator" />
+          )}
+          {regularStates.map((st) => {
             const isActive = activeVariant?.id === st.id;
             const isJump = Boolean(st.targetScreenId && !st.image && !st.html);
             return (
@@ -268,17 +353,19 @@ const ArtboardCard = memo(function ArtboardCard({
                 type="button"
                 className={`lb-state-btn ${isActive ? "lb-state-btn-active" : ""}`}
                 data-state-btn={st.id}
+                data-state-kind="state"
                 title={st.description ?? st.label}
                 onClick={() =>
                   onSelectState(screen.id, isActive ? null : st.id, st.targetScreenId ?? null)
                 }
               >
-                {isJump ? (
-                  <ArrowUpRight size={12} className="lb-state-btn-icon" aria-hidden="true" />
-                ) : (
-                  <span className="lb-state-btn-dot" aria-hidden="true" />
-                )}
-                <span className="lb-state-btn-label">{st.label}</span>
+                <span className="lb-state-btn-main">
+                  {isJump && (
+                    <ArrowUpRight size={12} className="lb-state-btn-icon" aria-hidden="true" />
+                  )}
+                  <span className="lb-state-btn-label">{st.label}</span>
+                </span>
+                {isActive && <Check size={12} className="lb-state-btn-check" aria-hidden="true" />}
               </button>
             );
           })}
@@ -363,6 +450,7 @@ export const CanvasView = memo(function CanvasView({
   handleRef,
   onSelectScreen,
   onFocusScreen,
+  onCompareProposed,
   onSelectScreenState,
 }: {
   layout: BoardLayout;
@@ -379,6 +467,7 @@ export const CanvasView = memo(function CanvasView({
   handleRef: React.MutableRefObject<CanvasHandle | null>;
   onSelectScreen: (screenId: string | null) => void;
   onFocusScreen: (screenId: string, returnCamera: Camera) => void;
+  onCompareProposed: (screenId: string, stateId: string, returnCamera: Camera) => void;
   onSelectScreenState: (screenId: string, stateId: string | null, targetScreenId?: string | null) => void;
 }) {
   const renderCountRef = useRef(0);
@@ -618,6 +707,14 @@ export const CanvasView = memo(function CanvasView({
     [onFocusScreen],
   );
 
+  const handleCompare = useCallback(
+    (screenId: string, stateId: string) => {
+      const cam = controllerRef.current?.getCamera() ?? { x: 0, y: 0, zoom: 1 };
+      onCompareProposed(screenId, stateId, cam);
+    },
+    [onCompareProposed],
+  );
+
   return (
     <div
       ref={stageRef}
@@ -704,6 +801,7 @@ export const CanvasView = memo(function CanvasView({
               selected={selectedScreenId === item.screen.id}
               onSelect={onSelectScreen}
               onFocus={handleFocus}
+              onCompareProposed={handleCompare}
               onSelectState={onSelectScreenState}
               onOpenExternal={host.openExternalUrl}
             />

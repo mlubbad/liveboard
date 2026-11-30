@@ -32,6 +32,8 @@ import {
   type ScreenAnnotation,
   type ScreenHtml,
   type ScreenImage,
+  type ScreenProposal,
+  type ScreenStateKind,
   type ScreenStateVariant,
   type Section,
   type StoryboardBeatMeta,
@@ -107,6 +109,7 @@ export interface UpsertScreenInput {
   readonly commit?: string | null;
   readonly note?: string | null;
   readonly beat?: StoryboardBeatMeta | null;
+  readonly proposal?: ScreenProposal | null;
   readonly position?: Point | null;
   readonly image: ScreenImage;
   readonly html?: ScreenHtml | null;
@@ -737,6 +740,7 @@ export class LiveboardStore {
       commit: input.commit ?? null,
       note: input.note ?? null,
       beat: input.beat ?? existing?.beat ?? null,
+      proposal: input.proposal !== undefined ? input.proposal : existing?.proposal ?? null,
       position: input.position ?? null,
       image: input.image,
       html: input.html !== undefined ? input.html : existing?.html ?? null,
@@ -830,6 +834,7 @@ export class LiveboardStore {
     screenId: string,
     input: {
       readonly id?: string;
+      readonly kind?: ScreenStateKind;
       readonly label: string;
       readonly description?: string | null;
       readonly image?: ScreenImage | null;
@@ -850,8 +855,11 @@ export class LiveboardStore {
     const prevIdx = existingList.findIndex(
       (s) => s.id === stateId || s.label.toLowerCase() === label.toLowerCase(),
     );
+    const kind: ScreenStateKind =
+      input.kind ?? (prevIdx >= 0 ? existingList[prevIdx]!.kind : undefined) ?? "state";
     const variant: ScreenStateVariant = {
       id: prevIdx >= 0 ? existingList[prevIdx]!.id : stateId,
+      kind,
       label,
       description: input.description ?? null,
       image: input.image ?? null,
@@ -863,8 +871,17 @@ export class LiveboardStore {
     if (prevIdx >= 0) existingList[prevIdx] = variant;
     else existingList.push(variant);
 
+    const nextProposal: ScreenProposal | null =
+      kind === "proposed"
+        ? {
+            kind: current.proposal?.kind ?? "change",
+            summary: input.description ?? current.proposal?.summary ?? null,
+          }
+        : current.proposal ?? null;
+
     const updated: Screen = {
       ...current,
+      proposal: nextProposal,
       states: existingList,
       updatedAt: now,
     };

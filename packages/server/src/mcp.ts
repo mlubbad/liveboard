@@ -27,6 +27,8 @@ import {
   type PageKind,
   type Screen,
   type ScreenAnnotation,
+  type ScreenProposal,
+  type ScreenStateKind,
   type StoryboardBeatMeta,
   type ThemeMode,
   type ViewerFocus,
@@ -95,6 +97,7 @@ export interface LiveboardMcpBackend {
       readonly commit?: string;
       readonly note?: string;
       readonly beat?: StoryboardBeatMeta | null;
+      readonly proposal?: ScreenProposal | null;
       readonly capture: CaptureSpec;
     },
   ): Promise<{ readonly seq: number; readonly screen: Screen }>;
@@ -115,6 +118,7 @@ export interface LiveboardMcpBackend {
       readonly theme?: ThemeMode;
       readonly note?: string;
       readonly beat?: StoryboardBeatMeta | null;
+      readonly proposal?: ScreenProposal | null;
       readonly scale?: number;
       readonly imageBuffer: Buffer;
     },
@@ -131,6 +135,7 @@ export interface LiveboardMcpBackend {
       readonly description?: string | null;
       readonly transitionLabel?: string | null;
       readonly branchLabel?: string | null;
+      readonly proposal?: ScreenProposal | null;
     },
   ): Promise<{ readonly seq: number; readonly screen: Screen }>;
   writeHtmlScreen(
@@ -151,12 +156,14 @@ export interface LiveboardMcpBackend {
       readonly theme?: ThemeMode;
       readonly note?: string;
       readonly beat?: StoryboardBeatMeta | null;
+      readonly proposal?: ScreenProposal | null;
     },
   ): Promise<{ readonly seq: number; readonly screen: Screen }>;
   addScreenState(
     screenId: string,
     input: {
       readonly id?: string;
+      readonly kind?: ScreenStateKind;
       readonly label: string;
       readonly description?: string | null;
       readonly html?: string;
@@ -199,7 +206,7 @@ const MCP_INSTRUCTIONS = [
   "- You cannot switch the user's active Page. Every mutation streams live to their open browser over SSE without disrupting their view.",
   "- Reuse the same sectionTitle when capturing related screens or consecutive storyboard beats so they stay grouped with connecting arrows.",
   "- Use liveboard_write_html for HTML mockups and interactive prototypes (renders a 2x snapshot on Canvas and live sandboxed HTML in Focus mode).",
-  "- Use liveboard_add_screen_state to attach clickable next-state action buttons (e.g. 'Click Share', 'Card declined', 'Empty state') onto any PNG or HTML screen instead of duplicating screens into a cluttered graph.",
+  "- Use liveboard_add_screen_state to attach clickable next-state action buttons (kind: 'state', e.g. 'Click Share', 'Card declined') OR before-vs-after proposed change diffs (kind: 'proposed') onto any PNG or HTML screen. Mark brand-new or retired screens/beats with proposalKind: 'addition' or 'removal'.",
   "- For Storyboards: capture real app UI (or HTML prototypes) for human steps (with terse 2–5 word transitionLabel values on arrows after beat 1) and use liveboard_manage_pages({ action: \"add_system_beat\" }) for automated backend steps.",
   "- For human feedback: call liveboard_list_annotations, then liveboard_get_annotation to see the full thread and cropped annotated PNG, fix the code, recapture in place with recaptureScreenId, and reply/resolve via liveboard_respond_annotation.",
   "- Visually verify important captures and HTML mockups with liveboard_get_screen_image when layout or styling matters.",
@@ -432,8 +439,10 @@ export function createLiveboardMcpServer(backend: LiveboardMcpBackend): McpServe
               height: sc.image.height,
               isHtml: Boolean(sc.html),
               beat: sc.beat ?? null,
+              proposal: sc.proposal ?? null,
               states: (sc.states ?? []).map((st) => ({
                 id: st.id,
+                kind: st.kind ?? "state",
                 label: st.label,
                 isHtml: Boolean(st.html),
                 targetScreenId: st.targetScreenId ?? null,
@@ -555,6 +564,14 @@ export function createLiveboardMcpServer(backend: LiveboardMcpBackend): McpServe
           .string()
           .optional()
           .describe("Optional short branch tag for add_system_beat."),
+        proposalKind: z
+          .enum(["change", "addition", "removal"])
+          .optional()
+          .describe("For add_system_beat: mark this beat as a proposed change, addition, or removal."),
+        proposalSummary: z
+          .string()
+          .optional()
+          .describe("Optional short summary of the proposed diff."),
         order: z
           .array(z.string())
           .optional()
@@ -576,6 +593,8 @@ export function createLiveboardMcpServer(backend: LiveboardMcpBackend): McpServe
       description,
       transitionLabel,
       branchLabel,
+      proposalKind,
+      proposalSummary,
       order,
     }) => {
       try {
@@ -631,6 +650,7 @@ export function createLiveboardMcpServer(backend: LiveboardMcpBackend): McpServe
             description: description ?? null,
             transitionLabel: transitionLabel ?? null,
             branchLabel: branchLabel ?? null,
+            proposal: proposalKind ? { kind: proposalKind, summary: proposalSummary ?? null } : undefined,
           });
           return jsonResult({
             board: { id: targetBoardId },
@@ -697,6 +717,14 @@ export function createLiveboardMcpServer(backend: LiveboardMcpBackend): McpServe
           .string()
           .optional()
           .describe("On Storyboards: optional short branch label (e.g. 'Card declined')."),
+        proposalKind: z
+          .enum(["change", "addition", "removal"])
+          .optional()
+          .describe("Optional proposal diff badge ('change', 'addition', or 'removal') for Pages or Storyboards."),
+        proposalSummary: z
+          .string()
+          .optional()
+          .describe("Short plain-English summary of what is proposed."),
       }),
       annotations: {
         readOnlyHint: false,
@@ -749,6 +777,9 @@ export function createLiveboardMcpServer(backend: LiveboardMcpBackend): McpServe
                   branchLabel: args.branchLabel ?? null,
                 }
               : undefined,
+          proposal: args.proposalKind
+            ? { kind: args.proposalKind, summary: args.proposalSummary ?? null }
+            : undefined,
           capture: {
             url: args.url,
             viewport: { width: args.width ?? 1440, height: args.height ?? 900 },
@@ -803,6 +834,14 @@ export function createLiveboardMcpServer(backend: LiveboardMcpBackend): McpServe
           .string()
           .optional()
           .describe("On Storyboards: optional branch tag."),
+        proposalKind: z
+          .enum(["change", "addition", "removal"])
+          .optional()
+          .describe("Optional proposal diff badge ('change', 'addition', or 'removal')."),
+        proposalSummary: z
+          .string()
+          .optional()
+          .describe("Short plain-English summary of what is proposed."),
       }),
       annotations: {
         readOnlyHint: false,
@@ -838,6 +877,9 @@ export function createLiveboardMcpServer(backend: LiveboardMcpBackend): McpServe
                   branchLabel: args.branchLabel ?? null,
                 }
               : undefined,
+          proposal: args.proposalKind
+            ? { kind: args.proposalKind, summary: args.proposalSummary ?? null }
+            : undefined,
           scale: args.scale ?? 2,
           imageBuffer,
         });
@@ -881,6 +923,14 @@ export function createLiveboardMcpServer(backend: LiveboardMcpBackend): McpServe
         note: z.string().optional().describe("Short note displayed in Focus mode."),
         transitionLabel: z.string().optional().describe("On Storyboards: short verb label on incoming arrow."),
         branchLabel: z.string().optional().describe("On Storyboards: optional branch tag."),
+        proposalKind: z
+          .enum(["change", "addition", "removal"])
+          .optional()
+          .describe("Mark this HTML screen as a proposed change, addition, or removal."),
+        proposalSummary: z
+          .string()
+          .optional()
+          .describe("Short plain-English summary of what is proposed."),
       }),
       annotations: {
         readOnlyHint: false,
@@ -917,6 +967,9 @@ export function createLiveboardMcpServer(backend: LiveboardMcpBackend): McpServe
                   branchLabel: args.branchLabel ?? null,
                 }
               : undefined,
+          proposal: args.proposalKind
+            ? { kind: args.proposalKind, summary: args.proposalSummary ?? null }
+            : undefined,
         });
         return jsonResult({
           board: { id: targetBoardId },
@@ -940,13 +993,17 @@ export function createLiveboardMcpServer(backend: LiveboardMcpBackend): McpServe
   server.registerTool(
     LIVEBOARD_MCP_TOOLS.ADD_SCREEN_STATE,
     {
-      title: "Add interactive next-state button to a screen",
+      title: "Add next-state or proposed change diff to a screen",
       description:
-        "Attach a named next-state action button (e.g. 'Click Share', 'Card declined', 'Dropdown open') directly to any existing screen (PNG or HTML) so the user can preview state transitions in place without cluttering the canvas with duplicate screens. Provide one of: url (+ optional steps), html, filePath, or targetScreenId.",
+        "Attach a named next-state action button (kind: 'state', e.g. 'Click Share', 'Card declined') OR a before-vs-after proposed change (kind: 'proposed', e.g. 'Proposed change') directly to any existing screen (PNG or HTML). When kind is 'proposed', Liveboard labels the screen Proposed change, adds a See proposed change compare action on Canvas, and enables draggable Before/After Split & Side-by-Side Diff Compare in Focus mode.",
       inputSchema: z.object({
-        screenId: z.string().min(1).describe("Base screen ID to attach this next-state action button to."),
-        label: z.string().min(1).describe("Short action button label (e.g. 'Click Share', 'Invalid email', 'Dark mode')."),
-        description: z.string().optional().describe("Optional short tooltip/subtitle for this state."),
+        screenId: z.string().min(1).describe("Base screen ID to attach this state or proposed change to."),
+        kind: z
+          .enum(["state", "proposed"])
+          .default("state")
+          .describe("'state' for normal interactive UI states; 'proposed' for before-vs-after proposed changes."),
+        label: z.string().min(1).describe("Short button label (e.g. 'Click Share', 'Proposed change', 'Simplified CTA')."),
+        description: z.string().optional().describe("Short summary of this state or what changed in the proposal."),
         url: z.string().url().optional().describe("Live http(s) URL to capture for this state."),
         steps: z.array(CaptureStepSchema).optional().describe("Optional Playwright steps to reach this state before screenshot."),
         html: z.string().optional().describe("Self-contained HTML document for this state."),
@@ -986,6 +1043,7 @@ export function createLiveboardMcpServer(backend: LiveboardMcpBackend): McpServe
             }
           : undefined;
         const res = await backend.addScreenState(args.screenId, {
+          kind: args.kind,
           label: args.label,
           description: args.description,
           html: args.html,
@@ -1006,10 +1064,12 @@ export function createLiveboardMcpServer(backend: LiveboardMcpBackend): McpServe
             title: res.screen.title,
             states: (res.screen.states ?? []).map((st) => ({
               id: st.id,
+              kind: st.kind ?? "state",
               label: st.label,
               isHtml: Boolean(st.html),
               targetScreenId: st.targetScreenId ?? null,
             })),
+            proposal: res.screen.proposal ?? null,
           },
         });
       } catch (err) {

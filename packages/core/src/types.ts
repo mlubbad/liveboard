@@ -240,10 +240,24 @@ export interface ScreenHtml {
   readonly interactive: boolean;
 }
 
-/** Named interactive next-state attached directly to a screen (no cyclic graph clutter). */
+/** Proposal classification for a screen or storyboard beat (diff lifecycle). */
+export type ProposalKind = "change" | "addition" | "removal";
+
+export interface ScreenProposal {
+  readonly kind: ProposalKind;
+  /** Short plain-English description of what changed or why it is proposed. */
+  readonly summary?: string | null;
+}
+
+/** Explicit kind for a per-screen state variant: normal UI state vs proposed before/after diff. */
+export type ScreenStateKind = "state" | "proposed";
+
+/** Named interactive next-state or proposed diff attached directly to a screen (no cyclic graph clutter). */
 export interface ScreenStateVariant {
   readonly id: string;
-  /** Short action button label, e.g. "Click Share", "Card declined", "Empty state". */
+  /** "state" for normal interactive UI states; "proposed" for before-vs-after proposed changes. */
+  readonly kind?: ScreenStateKind;
+  /** Short action button label, e.g. "Click Share", "Card declined", "Proposed change". */
   readonly label: string;
   readonly description?: string | null;
   /** Inline swapped image for this state (when null/omitted, uses targetScreenId). */
@@ -273,12 +287,14 @@ export interface Screen {
   readonly note: string | null;
   /** Optional storyboard beat metadata (step kind, incoming transition label, branch). */
   readonly beat?: StoryboardBeatMeta | null;
+  /** Optional proposal diff classification (proposed change, addition, or removal). */
+  readonly proposal?: ScreenProposal | null;
   /** Optional explicit world position; when null, the Paper-style layout engine places it. */
   readonly position: Point | null;
   readonly image: ScreenImage;
   /** Optional live HTML mockup or interactive prototype (rendered in Focus mode, with 2x PNG snapshot on Canvas). */
   readonly html?: ScreenHtml | null;
-  /** Optional vertically stacked next-state action buttons attached to this screen. */
+  /** Optional vertically stacked next-state / proposed-change variants attached to this screen. */
   readonly states?: readonly ScreenStateVariant[];
   /** Stored capture recipe so any screen can be recaptured deterministically later. */
   readonly captureSpec: CaptureSpec | null;
