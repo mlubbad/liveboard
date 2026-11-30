@@ -1,0 +1,11 @@
+{
+  "$schema": "https://skills.sh/schemas/skills.sh.schema.json",
+  "notGrouped": "bottom",
+  "groupings": [
+    {
+      "title": "Liveboard",
+      "description": "Map running applications into Paper-style Pages, step-by-step workflow Storyboards, and visual annotation review loops over Liveboard MCP.",
+      "skills": ["liveboard"]
+    }
+  ]
+}

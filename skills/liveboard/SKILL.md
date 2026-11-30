@@ -1,25 +1,37 @@
 ---
 name: liveboard
-description: Map real running apps into Liveboard Pages, build step-by-step workflow Storyboards with distinct user and behind-the-scenes beats, and resolve visual comment bubbles over Liveboard MCP. Use when the user asks to map an app in Liveboard, storyboard a user flow, capture screens, or review Liveboard comments.
+description: Map running web or native apps into Liveboard Pages, build step-by-step workflow Storyboards with distinct user screens and behind-the-scenes system beats, and inspect or resolve human visual comment bubbles over Liveboard MCP. Use when the user asks to map screens in Liveboard, create or update a storyboard for an app workflow, capture light/dark/mobile views, or check and fix visual comments on a Liveboard. Do not use for generic static HTML mocks unrelated to Liveboard.
+license: MIT
+compatibility: Requires a running local Liveboard server connected over MCP (HTTP or stdio).
 ---
 
 # Liveboard
 
-Use Liveboard's local MCP server to turn a running app into a visual map of **Pages** (static screens & states) and **Storyboards** (end-to-end workflow journeys).
+Control a local Paper-style Liveboard canvas over MCP to map real running app screens into **Pages** and end-to-end product workflows into **Storyboards**.
 
-## First move
-1. Call `liveboard_get_board` (omit `boardId` to inspect the active/newest board) and `liveboard_get_user_focus`.
-2. Call `liveboard_get_guide` for the exact craft rules before creating content:
-   - `liveboard_get_guide({ topic: "overview" })` — board structure & focus rules
-   - `liveboard_get_guide({ topic: "storyboard" })` — user beats, behind-the-scenes system cards, arrows, and branches
-   - `liveboard_get_guide({ topic: "annotations" })` — inspecting cropped comment bubbles, fixing code, recapturing in place, and resolving
+## Default workflow
 
-## Storyboards
-- Check `pendingStoryboards` returned by `liveboard_get_board` for workflows requested from Liveboard's `+ New storyboard` button.
-- Create new storyboards with `liveboard_manage_pages({ action: "create_storyboard", title, description })`.
-- Capture each human UI beat in order with `liveboard_capture_screen`, attaching `beat: { kind: "user", transitionLabel: "Clicks Invite" }`.
-- Insert automated backend steps between screens with `liveboard_manage_pages({ action: "add_system_beat", pageId, title, description, transitionLabel })` so system work looks visually distinct from user screens.
-- Put error or alternate paths in a separate `sectionTitle` (e.g., `"Branch · Expired link"`) on the same Storyboard.
+1. **Inspect current state first.** Call `liveboard_get_board` (omit `boardId` to inspect the board the user is viewing) and `liveboard_get_user_focus` to see their active Page, Storyboard, or Screen.
+2. **Check pending UI requests.** `liveboard_get_board` returns `pendingStoryboards` for workflows the human requested via **+ New storyboard** in the sidebar. Fulfill matching pending requests by reusing their `pageId`.
+3. **Choose Pages vs Storyboards cleanly:**
+   - **Pages** (`liveboard_manage_pages` with `action: "create_page"`): inventory maps of screens, viewports, themes, and states (e.g. `1 Marketing`, `2 Settings`, `3 Mobile`).
+   - **Storyboards** (`action: "create_storyboard"`): left-to-right step-by-step journeys showing a workflow from start to finish.
+4. **Load focused craft references only when needed:**
+   - Read `references/storyboards.md` before creating or updating any Storyboard (beat structure, behind-the-scenes system cards, transition arrows, and branches).
+   - Read `references/annotations.md` before reviewing, fixing, or resolving human comment bubbles and drawings.
+   - You can also call `liveboard_get_guide` (`overview`, `storyboard`, or `annotations`) for the server's live playbook.
+5. **Never steal the user's focus.** Every capture, upload, system beat, and reply streams to the open browser over SSE without switching the user's current Page.
+6. **Refresh in place after code changes.** Call `liveboard_capture_screen({ recaptureScreenId })` instead of creating duplicate screens so the user sees a live `"Refreshing…"` badge and keeps every comment bubble intact.
 
-## Visual comments
-- Always inspect open feedback via `liveboard_list_annotations` → `liveboard_get_annotation` (reads the cropped annotated PNG) → fix code → `liveboard_capture_screen({ recaptureScreenId })` → `liveboard_respond_annotation`.
+## Capturing screens cleanly
+
+- Prefer `liveboard_capture_screen` for running `http://localhost` apps; use Playwright `steps` (`click`, `fill`, `hover`, `press`, `wait`), `theme` (`light` / `dark`), and explicit `width`/`height` (`1440×900` desktop, `390×844` mobile) to capture real interactive states.
+- Use `liveboard_upload_screen` with a local `filePath` (never inline base64) for native macOS/iOS/Android screenshots or external captures.
+- Reuse the same `sectionTitle` within a Page or Storyboard so related screens or consecutive storyboard beats stay grouped in one section.
+
+## Completion check
+
+Before finishing:
+- Confirm every requested Page, Storyboard beat, or screen landed via the tool's structured response (`seq` advanced, no `isError`).
+- Confirm any addressed comment bubbles were recaptured in place and replied to/resolved via `liveboard_respond_annotation`.
+- Report briefly what changed on which Page or Storyboard so the user knows where to look.

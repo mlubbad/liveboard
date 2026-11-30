@@ -1,0 +1,24 @@
+{
+  "name": "liveboard",
+  "version": "0.1.0",
+  "description": "Map running apps into Liveboard Pages, build step-by-step workflow Storyboards, and resolve visual comments over Liveboard MCP.",
+  "author": {
+    "name": "plannotator"
+  },
+  "homepage": "https://github.com/plannotator/liveboard",
+  "repository": "https://github.com/plannotator/liveboard",
+  "license": "MIT",
+  "keywords": ["liveboard", "storyboards", "mcp", "ui-review", "visual-testing"],
+  "skills": "./skills/",
+  "interface": {
+    "displayName": "Liveboard",
+    "shortDescription": "Map app screens, build storyboards, and resolve UI comments",
+    "longDescription": "Gives coding agents Liveboard's exact craft playbooks for mapping running apps into Pages, building left-to-right Storyboards with behind-the-scenes system beats and transition arrows, and resolving visual comment bubbles over Liveboard MCP.",
+    "developerName": "plannotator",
+    "category": "Productivity",
+    "capabilities": ["Read", "Write"],
+    "defaultPrompt": [
+      "Use $liveboard to map my running app into Liveboard Pages and Storyboards or review open visual comments."
+    ]
+  }
+}

@@ -1,0 +1,22 @@
+{
+  "name": "liveboard-marketplace",
+  "owner": {
+    "name": "plannotator"
+  },
+  "description": "Official Liveboard agent skill for mapping apps, building Storyboards, and resolving visual UI comments.",
+  "plugins": [
+    {
+      "name": "liveboard",
+      "source": {
+        "source": "github",
+        "repo": "plannotator/liveboard"
+      },
+      "description": "Map running apps into Liveboard Pages, build step-by-step workflow Storyboards, and resolve visual comments over Liveboard MCP.",
+      "homepage": "https://github.com/plannotator/liveboard",
+      "repository": "https://github.com/plannotator/liveboard",
+      "license": "MIT",
+      "keywords": ["liveboard", "storyboards", "mcp", "ui-review", "visual-testing"],
+      "category": "productivity"
+    }
+  ]
+}

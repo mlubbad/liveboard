@@ -1,0 +1,8 @@
+{
+  "name": "liveboard",
+  "version": "0.1.0",
+  "description": "Map running apps into Liveboard Pages, build step-by-step workflow Storyboards, and resolve visual comments over Liveboard MCP.",
+  "skills": [
+    "./skills/liveboard"
+  ]
+}

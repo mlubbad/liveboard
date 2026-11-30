@@ -1,0 +1,7 @@
+interface:
+  display_name: "Liveboard"
+  short_description: "Map app screens, build storyboards, and resolve UI comments"
+  default_prompt: "Use $liveboard to map my running app into Liveboard Pages and Storyboards or review open visual comments."
+
+policy:
+  allow_implicit_invocation: true
