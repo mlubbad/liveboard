@@ -4,5 +4,6 @@
   "description": "Map running apps into Liveboard Pages, build step-by-step workflow Storyboards, and resolve visual comments over Liveboard MCP.",
   "skills": [
     "./skills/liveboard"
-  ]
+  ],
+  "mcpServers": "./mcp.json"
 }

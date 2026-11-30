@@ -10,6 +10,7 @@
   "license": "MIT",
   "keywords": ["liveboard", "storyboards", "mcp", "ui-review", "visual-testing"],
   "skills": "./skills/",
+  "mcpServers": "./mcp.json",
   "interface": {
     "displayName": "Liveboard",
     "shortDescription": "Map app screens, build storyboards, and resolve UI comments",

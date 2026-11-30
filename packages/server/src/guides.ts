@@ -18,7 +18,9 @@ Liveboard is a local, Paper-style infinite canvas of your **real running app**, 
    - Use **Pages** (\`action: "create_page"\`) for inventory maps: marketing pages, logged-in screens, mobile layouts, dark vs light comparisons.
    - Use **Storyboards** (\`action: "create_storyboard"\`) for end-to-end user journeys: onboarding, inviting a teammate, checkout with declined card, permission flows.
    - Call \`liveboard_get_guide("storyboard")\` before building a storyboard, and \`liveboard_get_guide("annotations")\` before reviewing human comment bubbles.
-5. **Refresh in place:** After editing app code, call \`liveboard_capture_screen({ recaptureScreenId })\` instead of creating duplicate screens — this pulses a live "Refreshing…" indicator on the user's canvas and preserves every comment bubble.`,
+5. **Refresh in place:** After editing app code, call \`liveboard_capture_screen({ recaptureScreenId })\` instead of creating duplicate screens — this pulses a live "Refreshing…" indicator on the user's canvas and preserves every comment bubble.
+6. **Verify visually when it matters:** Call \`liveboard_get_screen_image\` after important captures to confirm nothing clipped, broke, or rendered an auth/error page by mistake.
+7. **Speak in human titles, never raw IDs:** Never print raw \`brd_*\`, \`pag_*\`, \`sec_*\`, \`scr_*\`, or \`ann_*\` IDs in replies to the user — always refer to boards, Pages, Storyboards, and screens by name.`,
 
   storyboard: `# Liveboard — Building Great Storyboards
 

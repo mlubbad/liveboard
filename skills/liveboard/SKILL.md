@@ -11,17 +11,19 @@ Control a local Paper-style Liveboard canvas over MCP to map real running app sc
 
 ## Default workflow
 
-1. **Inspect current state first.** Call `liveboard_get_board` (omit `boardId` to inspect the board the user is viewing) and `liveboard_get_user_focus` to see their active Page, Storyboard, or Screen.
+Before starting, make sure Liveboard is running locally. If connecting to the Liveboard MCP server fails, remind the user to start Liveboard first (`pnpm serve` or `liveboard serve`) and stop — do not fake results.
+
+1. **Load the guide & orient first.** Call `liveboard_get_guide({ topic: "overview" })` once per session (and again if a long thread may have dropped it), then call `liveboard_get_board` (omit `boardId` to inspect the active/newest board) and `liveboard_get_user_focus`.
 2. **Check pending UI requests.** `liveboard_get_board` returns `pendingStoryboards` for workflows the human requested via **+ New storyboard** in the sidebar. Fulfill matching pending requests by reusing their `pageId`.
 3. **Choose Pages vs Storyboards cleanly:**
    - **Pages** (`liveboard_manage_pages` with `action: "create_page"`): inventory maps of screens, viewports, themes, and states (e.g. `1 Marketing`, `2 Settings`, `3 Mobile`).
    - **Storyboards** (`action: "create_storyboard"`): left-to-right step-by-step journeys showing a workflow from start to finish.
 4. **Load focused craft references only when needed:**
-   - Read `references/storyboards.md` before creating or updating any Storyboard (beat structure, behind-the-scenes system cards, transition arrows, and branches).
-   - Read `references/annotations.md` before reviewing, fixing, or resolving human comment bubbles and drawings.
-   - You can also call `liveboard_get_guide` (`overview`, `storyboard`, or `annotations`) for the server's live playbook.
+   - Read `references/storyboards.md` (or call `liveboard_get_guide({ topic: "storyboard" })`) before creating or updating any Storyboard.
+   - Read `references/annotations.md` (or call `liveboard_get_guide({ topic: "annotations" })`) before reviewing, fixing, or resolving human comment bubbles and drawings.
 5. **Never steal the user's focus.** Every capture, upload, system beat, and reply streams to the open browser over SSE without switching the user's current Page.
 6. **Refresh in place after code changes.** Call `liveboard_capture_screen({ recaptureScreenId })` instead of creating duplicate screens so the user sees a live `"Refreshing…"` badge and keeps every comment bubble intact.
+7. **Verify visually & never leak raw IDs.** Spot-check important captures with `liveboard_get_screen_image` to catch blank/error pages early, and never show raw internal IDs (`brd_*`, `pag_*`, `sec_*`, `scr_*`, `ann_*`) to the user — always use human titles.
 
 ## Capturing screens cleanly
 

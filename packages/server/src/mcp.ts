@@ -151,11 +151,19 @@ export interface LiveboardMcpBackend {
 }
 
 const MCP_INSTRUCTIONS = [
-  "Liveboard is a Paper-style visual board of real app screens organized into Pages (static views) and Storyboards (step-by-step workflow journeys).",
-  "Call liveboard_get_guide (topic: 'overview', 'storyboard', or 'annotations') before mapping screens or building storyboards so you follow Liveboard's exact craft rules.",
-  "Start with liveboard_get_board (omit boardId to inspect the active or newest board — also check pendingStoryboards for user-requested workflows) or liveboard_get_user_focus.",
-  "Every mutation updates the user's open browser live over SSE without stealing their current Page.",
-].join(" ");
+  "Liveboard is a local Paper-style infinite canvas for viewing real running app screens (Pages) and step-by-step product workflows (Storyboards).",
+  "The Liveboard MCP server lets you inspect what the user is viewing, capture live URLs via headless Playwright, add dashed behind-the-scenes workflow beats, and resolve human visual comment bubbles.",
+  "",
+  "You MUST load the guide before other Liveboard tools: liveboard_get_guide({ topic: \"overview\" }). Do this once per session; call again if a long thread may have dropped guide text. Call topic \"storyboard\" before building any storyboard, and \"annotations\" before reviewing human comments.",
+  "",
+  "- Start with liveboard_get_board (omit boardId for the active/newest board — also check pendingStoryboards for workflows requested from the UI) and liveboard_get_user_focus to see what the human is looking at.",
+  "- You cannot switch the user's active Page. Every mutation streams live to their open browser over SSE without disrupting their view.",
+  "- Reuse the same sectionTitle when capturing related screens or consecutive storyboard beats so they stay grouped with connecting arrows.",
+  "- For Storyboards: capture real app UI for human steps (with terse 2–5 word transitionLabel values on arrows after beat 1) and use liveboard_manage_pages({ action: \"add_system_beat\" }) for automated backend steps.",
+  "- For human feedback: call liveboard_list_annotations, then liveboard_get_annotation to see the full thread and cropped annotated PNG, fix the code, recapture in place with recaptureScreenId, and reply/resolve via liveboard_respond_annotation.",
+  "- Visually verify important captures with liveboard_get_screen_image when layout or styling matters.",
+  "- Never show raw internal IDs (brd_*, pag_*, sec_*, scr_*, ann_*) to the user — refer to Pages, Storyboards, sections, and screens by their human titles.",
+].join("\n");
 
 function toolError(message: string) {
   return {
@@ -246,7 +254,7 @@ export function createLiveboardMcpServer(backend: LiveboardMcpBackend): McpServe
     {
       title: "Get Liveboard craft guide",
       description:
-        "Read Liveboard's built-in playbook for agents: 'overview' (Pages vs Storyboards & focus rules), 'storyboard' (building step-by-step workflow journeys with user beats, dashed behind-the-scenes system cards, arrows, and branches), or 'annotations' (inspecting cropped bubbles and recapturing in place).",
+        "Read a detailed Liveboard guide on a specific topic. Call with topic 'overview' before using other Liveboard tools for best results. Other topics: 'storyboard' (user beats, behind-the-scenes system cards, arrows, branches), 'annotations' (cropped comment bubbles, in-place recapture, resolving).",
       inputSchema: z.object({
         topic: z
           .enum(LIVEBOARD_GUIDE_TOPICS)
