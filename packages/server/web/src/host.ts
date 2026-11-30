@@ -4,6 +4,7 @@
 import type {
   AgentConnectionsStatus,
   AgentHarnessId,
+  Board,
   BoardSnapshot,
   BoardSummary,
   CreateAnnotationInput,
@@ -30,10 +31,61 @@ export function createStandaloneHost(baseUrl = ""): LiveboardHost {
       return data.boards;
     },
 
+    async listArchivedBoards(): Promise<readonly BoardSummary[]> {
+      const res = await fetch(`${prefix}/api/liveboard/boards`);
+      if (!res.ok) throw new Error(`Failed to list boards (HTTP ${res.status})`);
+      const data = (await res.json()) as { archivedBoards?: BoardSummary[] };
+      return Array.isArray(data.archivedBoards) ? data.archivedBoards : [];
+    },
+
     async loadBoard(boardId: string): Promise<BoardSnapshot> {
       const res = await fetch(`${prefix}/api/liveboard/boards/${encodeURIComponent(boardId)}`);
       if (!res.ok) throw new Error(`Failed to load board "${boardId}" (HTTP ${res.status})`);
       return (await res.json()) as BoardSnapshot;
+    },
+
+    async createBoard(input: {
+      readonly name: string;
+      readonly description?: string | null;
+    }): Promise<Board> {
+      const res = await fetch(`${prefix}/api/liveboard/boards`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(input),
+      });
+      if (!res.ok) throw new Error(`Failed to create board (HTTP ${res.status})`);
+      const data = (await res.json()) as { board: Board };
+      return data.board;
+    },
+
+    async renameBoard(boardId: string, name: string): Promise<Board> {
+      const res = await fetch(`${prefix}/api/liveboard/boards/${encodeURIComponent(boardId)}`, {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ name }),
+      });
+      if (!res.ok) throw new Error(`Failed to rename board (HTTP ${res.status})`);
+      const data = (await res.json()) as { board: Board };
+      return data.board;
+    },
+
+    async archiveBoard(boardId: string): Promise<Board> {
+      const res = await fetch(`${prefix}/api/liveboard/boards/${encodeURIComponent(boardId)}`, {
+        method: "DELETE",
+      });
+      if (!res.ok) throw new Error(`Failed to archive board (HTTP ${res.status})`);
+      const data = (await res.json()) as { board: Board };
+      return data.board;
+    },
+
+    async restoreBoard(boardId: string): Promise<Board> {
+      const res = await fetch(
+        `${prefix}/api/liveboard/boards/${encodeURIComponent(boardId)}/restore`,
+        { method: "POST" },
+      );
+      if (!res.ok) throw new Error(`Failed to restore board (HTTP ${res.status})`);
+      const data = (await res.json()) as { board: Board };
+      return data.board;
     },
 
     subscribe(

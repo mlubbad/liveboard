@@ -1473,10 +1473,81 @@ try {
   await page.screenshot({ path: join(shotsDir, "20-comments-jumped-bubble-dark.png") });
 
   assert.deepEqual(pageErrors, [], `Unexpected page errors: ${pageErrors.join("; ")}`);
-  console.log("PASS 19/19: Right-side Comments panel, Claude reply icon, sidebar unread badge, and cross-page jump-to-bubble verified");
+  console.log("PASS 19/20: Right-side Comments panel, Claude reply icon, sidebar unread badge, and cross-page jump-to-bubble verified");
+
+  // 20. Multi-board Figma-style Boards Hub + top-left Board Switcher + create/rename/archive/restore
+  // First seed a second board with a live screen so the Hub shows a rich multi-board grid with real thumbnails!
+  const { board: secondBoard } = await api(liveboard.url, "POST", "/api/liveboard/boards", {
+    name: "Design System",
+    description: "Tokens, buttons & cards",
+  });
+  await api(liveboard.url, "POST", `/api/liveboard/boards/${secondBoard.id}/screens/html`, {
+    pageTitle: "Components",
+    sectionTitle: "Primitives",
+    title: "Buttons & Badges",
+    width: 960,
+    height: 600,
+    html: `<!doctype html><html><body style="margin:0;padding:36px;font-family:-apple-system,sans-serif;background:#ffffff;color:#111318"><h1 style="margin:0 0 18px;font-size:28px">Design System · Primitives</h1><div style="display:flex;gap:12px"><button style="padding:10px 18px;border-radius:8px;border:0;background:#3b63f6;color:#fff;font-weight:600">Primary</button><button style="padding:10px 18px;border-radius:8px;border:1px solid #d1d5db;background:#fff;font-weight:600">Secondary</button><button style="padding:10px 18px;border-radius:8px;border:1px solid #f59e0b;background:#fef6e7;color:#9a5204;font-weight:600">Proposed</button></div></body></html>`,
+  });
+
+  // Close the comments panel, open the top-left Figma-style Board Switcher popover, and capture a screenshot!
+  await page.locator("[data-comments-toggle]").click();
+  await page.locator("[data-board-switcher-btn]").click();
+  await page.locator("[data-board-switcher-popover]").waitFor({ state: "visible" });
+  await page.locator(`[data-switcher-board="${secondBoard.id}"]`).waitFor({ state: "visible" });
+  await page.waitForTimeout(160);
+  await page.screenshot({ path: join(shotsDir, "22-board-switcher-dark.png") });
+
+  // Jump to the Figma-style Boards Hub via "All boards" in the switcher
+  await page.locator("[data-switcher-all-boards-btn]").click();
+  await page.locator("[data-boards-hub]").waitFor({ state: "visible" });
+  await page.locator(`[data-board-card="${board.id}"]`).waitFor({ state: "visible" });
+  await page.locator(`[data-board-card="${secondBoard.id}"]`).waitFor({ state: "visible" });
+  assert.ok(page.url().includes("view=boards"), `URL must reflect Boards Hub view, got ${page.url()}`);
+  await page.waitForTimeout(240);
+  await page.screenshot({ path: join(shotsDir, "23-boards-hub-dark.png") });
+
+  // Switch to light mode in the Hub and capture a light-mode Hub screenshot too!
+  await page.locator("[data-theme-toggle]").click();
+  await page.waitForTimeout(160);
+  await page.screenshot({ path: join(shotsDir, "24-boards-hub-light.png") });
+
+  // Create a 3rd board right from the Hub's "+ New board" button -> opens straight onto its canvas!
+  await page.locator("[data-hub-new-board-btn]").click();
+  await page.locator("[data-create-board-modal]").waitFor({ state: "visible" });
+  await page.locator("[data-create-board-name]").fill("Marketing Site");
+  await page.locator("[data-create-board-desc]").fill("Landing & pricing pages");
+  await page.locator("[data-create-board-submit]").click();
+  await page.locator("[data-liveboard-canvas]").waitFor({ state: "visible" });
+  assert.equal(await page.locator("[data-board-name]").textContent(), "Marketing Site");
+
+  // Return to Hub via the top-left Home icon, archive "Marketing Site", verify it moves to Archived, and restore it!
+  await page.locator("[data-boards-home-btn]").click();
+  await page.locator("[data-boards-hub]").waitFor({ state: "visible" });
+  const boardsAfterCreate = await api(liveboard.url, "GET", "/api/liveboard/boards");
+  const marketingBoard = boardsAfterCreate.boards.find((b) => b.name === "Marketing Site");
+  assert.ok(marketingBoard, "Newly created Marketing Site board must exist on server");
+
+  await page.locator(`[data-board-card-menu-btn="${marketingBoard.id}"]`).click();
+  await page.locator("[data-board-menu-archive]").click();
+  await page.locator(`[data-board-card="${marketingBoard.id}"]`).waitFor({ state: "hidden" });
+
+  await page.locator('[data-hub-filter="archived"]').click();
+  await page.locator(`[data-board-card="${marketingBoard.id}"]`).waitFor({ state: "visible" });
+  await page.locator(`[data-restore-board-btn="${marketingBoard.id}"]`).click();
+  await page.locator(`[data-board-card="${marketingBoard.id}"]`).waitFor({ state: "hidden" });
+
+  // Back to Recents -> open Design System board cleanly!
+  await page.locator('[data-hub-filter="recents"]').click();
+  await page.locator(`[data-board-card="${secondBoard.id}"] .lb-board-card-thumb`).click();
+  await page.locator("[data-liveboard-canvas]").waitFor({ state: "visible" });
+  assert.equal(await page.locator("[data-board-name]").textContent(), "Design System");
+
+  assert.deepEqual(pageErrors, [], `Unexpected page errors: ${pageErrors.join("; ")}`);
+  console.log("PASS 20/20: Multi-board Figma-style Boards Hub, Board Switcher, live previews, create/archive/restore verified");
 
   await context.close();
-  console.log(`\nALL 19/19 E2E CHECKS PASSED. Screenshots written to ${shotsDir}`);
+  console.log(`\nALL 20/20 E2E CHECKS PASSED. Screenshots written to ${shotsDir}`);
 } finally {
   await browser.close();
   await liveboard.close();

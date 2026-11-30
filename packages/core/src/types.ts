@@ -32,6 +32,7 @@ export interface Camera {
 
 /** Explicit top-level viewing mode: never inferred from booleans. */
 export type ViewMode =
+  | { readonly kind: "boards" }
   | { readonly kind: "canvas" }
   | {
       readonly kind: "focus";
@@ -444,10 +445,15 @@ export interface BoardSummary {
   readonly projectPath: string | null;
   readonly threadIds: readonly string[];
   readonly pageCount: number;
+  readonly storyboardCount?: number;
   readonly sectionCount: number;
   readonly screenCount: number;
+  readonly proposalCount?: number;
   readonly openAnnotationCount: number;
+  /** Up to 3 content-addressed PNG hashes for Figma-style board card previews. */
+  readonly previewHashes?: readonly string[];
   readonly updatedAt: string;
+  readonly archivedAt?: string | null;
 }
 
 // ---------------------------------------------------------------------------

@@ -60,6 +60,9 @@ export interface LiveboardMcpBackend {
     readonly description?: string | null;
     readonly projectPath?: string | null;
   }): Promise<{ readonly seq: number; readonly board: Board }>;
+  renameBoard(boardId: string, name: string): Promise<{ readonly seq: number; readonly board: Board }>;
+  archiveBoard(boardId: string): Promise<{ readonly seq: number; readonly board: Board }>;
+  restoreBoard(boardId: string): Promise<{ readonly seq: number; readonly board: Board }>;
   getBoardSnapshot(boardId: string): Promise<BoardSnapshot | null>;
   getViewerFocus(): Promise<ViewerFocus | null>;
   createPage(
@@ -546,6 +549,9 @@ export function createLiveboardMcpServer(backend: LiveboardMcpBackend): McpServe
         action: z
           .enum([
             "create_board",
+            "rename_board",
+            "archive_board",
+            "restore_board",
             "create_page",
             "create_storyboard",
             "create_divider",
@@ -632,6 +638,21 @@ export function createLiveboardMcpServer(backend: LiveboardMcpBackend): McpServe
           if (!title?.trim()) return toolError("Field 'title' is required for create_board.");
           const res = await backend.createBoard({ name: title.trim(), description: description ?? null });
           return jsonResult({ board: { id: res.board.id, name: res.board.name }, seq: res.seq });
+        }
+        if (action === "rename_board") {
+          if (!boardId || !title?.trim()) return toolError("Fields 'boardId' and 'title' are required for rename_board.");
+          const res = await backend.renameBoard(boardId, title.trim());
+          return jsonResult({ board: { id: res.board.id, name: res.board.name }, seq: res.seq });
+        }
+        if (action === "archive_board") {
+          if (!boardId) return toolError("Field 'boardId' is required for archive_board.");
+          const res = await backend.archiveBoard(boardId);
+          return jsonResult({ archivedBoardId: res.board.id, name: res.board.name, seq: res.seq, recoverable: true });
+        }
+        if (action === "restore_board") {
+          if (!boardId) return toolError("Field 'boardId' is required for restore_board.");
+          const res = await backend.restoreBoard(boardId);
+          return jsonResult({ restoredBoardId: res.board.id, name: res.board.name, seq: res.seq });
         }
         if (action === "rename_page") {
           if (!pageId || !title?.trim()) return toolError("Fields 'pageId' and 'title' are required.");
@@ -1475,6 +1496,12 @@ export function createHttpMcpBackend(baseUrl: string): LiveboardMcpBackend {
   return {
     listBoards: () => reqJson("GET", "/api/liveboard/boards"),
     createBoard: (input) => reqJson("POST", "/api/liveboard/boards", input),
+    renameBoard: (boardId, name) =>
+      reqJson("PATCH", `/api/liveboard/boards/${encodeURIComponent(boardId)}`, { name }),
+    archiveBoard: (boardId) =>
+      reqJson("DELETE", `/api/liveboard/boards/${encodeURIComponent(boardId)}`),
+    restoreBoard: (boardId) =>
+      reqJson("POST", `/api/liveboard/boards/${encodeURIComponent(boardId)}/restore`),
     async getBoardSnapshot(boardId) {
       const res = await fetch(`${prefix}/api/liveboard/boards/${encodeURIComponent(boardId)}`);
       if (res.status === 404) return null;

@@ -10,6 +10,7 @@ import {
   IconComment,
   IconCopy,
   IconGear,
+  IconHome,
   IconMinus,
   IconMoon,
   IconPlus,
@@ -41,6 +42,7 @@ import { allOrderedScreens, CanvasView, type CanvasHandle } from "./CanvasView";
 import { AgentIcon, isAnnotationUnread, latestAgentActivityAt } from "./AgentIcons";
 import { AgentMatrixGlyph } from "./AgentWorkingOverlay";
 import type { OpenAnnotationRequest } from "./AnnotationOverlay";
+import { BoardsHub } from "./BoardsHub";
 import { CommentsPanel, type CommentFeedItem } from "./CommentsPanel";
 import { ConnectAgentsModal } from "./ConnectAgentsModal";
 import { FocusView, type FocusCompareMode } from "./FocusView";
@@ -90,6 +92,7 @@ type LoadState =
   | {
       readonly kind: "ready";
       readonly boards: readonly BoardSummary[];
+      readonly archivedBoards: readonly BoardSummary[];
       readonly snapshot: BoardSnapshot | null;
     };
 
@@ -153,7 +156,9 @@ function applyEventToSnapshot(
 export interface LiveboardSurfaceProps {
   readonly host: LiveboardHost;
   readonly boardId?: string | null;
+  readonly initialView?: "boards" | "canvas";
   readonly onSelectBoard?: (boardId: string) => void;
+  readonly onViewChange?: (view: "boards" | "canvas") => void;
   readonly theme: ThemeMode;
   readonly onThemeChange?: (next: ThemeMode) => void;
   readonly showShortcuts?: boolean;
@@ -165,7 +170,9 @@ export interface LiveboardSurfaceProps {
 export function LiveboardSurface({
   host,
   boardId,
+  initialView = "canvas",
   onSelectBoard,
+  onViewChange,
   theme,
   onThemeChange,
   showShortcuts: controlledShowShortcuts,
@@ -178,7 +185,9 @@ export function LiveboardSurface({
   const [activePageId, setActivePageId] = useState<string | null>(null);
   const [activeSectionId, setActiveSectionId] = useState<string | null>(null);
   const [sidebarPref, setSidebarPref] = useState<SidebarPreference>("auto");
-  const [viewMode, setViewMode] = useState<ViewMode>({ kind: "canvas" });
+  const [viewMode, setViewMode] = useState<ViewMode>(
+    initialView === "boards" ? { kind: "boards" } : { kind: "canvas" },
+  );
   const [activeTool, setActiveTool] = useState<ActiveTool>("select");
   const [drawColor, setDrawColor] = useState<string>(MARKUP_COLORS[0].hex);
   const [showResolved, setShowResolved] = useState(false);
@@ -281,7 +290,7 @@ export function LiveboardSurface({
   // Keyboard tool shortcuts (V/C/D/A/R) and Esc-to-select in Canvas mode.
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (connectOpen) return;
+      if (connectOpen || viewMode.kind === "boards") return;
       if (event.metaKey || event.ctrlKey || event.altKey) return;
       const target = event.target as HTMLElement | null;
       if (
@@ -310,26 +319,46 @@ export function LiveboardSurface({
   }, [activeTool, connectOpen, viewMode.kind]);
 
   useEffect(() => {
-    if (boardId && boardId !== activeBoardIdRef.current) {
+    if (initialView === "boards") {
+      setViewMode({ kind: "boards" });
+    } else if (boardId && boardId !== activeBoardIdRef.current) {
       setActiveBoardId(boardId);
       setActivePageId(null);
       setViewMode({ kind: "canvas" });
       setRestoredCamera(null);
       setActiveStateByScreen({});
+    } else if (initialView === "canvas" && viewMode.kind === "boards" && boardId) {
+      setViewMode({ kind: "canvas" });
     }
-  }, [boardId]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [boardId, initialView]);
+
+  const refreshBoardLists = useCallback(async () => {
+    try {
+      const [boards, archivedBoards] = await Promise.all([
+        host.listBoards(),
+        host.listArchivedBoards ? host.listArchivedBoards().catch(() => []) : Promise.resolve([]),
+      ]);
+      setLoadState((prev) => (prev.kind === "ready" ? { ...prev, boards, archivedBoards } : prev));
+    } catch {
+      // ignore transient refresh failure
+    }
+  }, [host]);
 
   const loadAll = useCallback(
     async (wantedBoardId: string | null) => {
       try {
-        const boards = await host.listBoards();
+        const [boards, archivedBoards] = await Promise.all([
+          host.listBoards(),
+          host.listArchivedBoards ? host.listArchivedBoards().catch(() => []) : Promise.resolve([]),
+        ]);
         const chosenId =
           (wantedBoardId && boards.some((b) => b.id === wantedBoardId) ? wantedBoardId : null) ??
           boards[0]?.id ??
           null;
         const snapshot = chosenId ? await host.loadBoard(chosenId) : null;
         setActiveBoardId(chosenId);
-        setLoadState({ kind: "ready", boards, snapshot });
+        setLoadState({ kind: "ready", boards, archivedBoards, snapshot });
       } catch (err) {
         setLoadState({
           kind: "error",
@@ -367,15 +396,18 @@ export function LiveboardSurface({
           if (event.payload.kind === "board") {
             const b = event.payload.record;
             const exists = prev.boards.some((item) => item.id === b.id);
-            if (!exists && b.archivedAt === null) {
-              void host.listBoards().then((fresh) => {
-                setLoadState((cur) => (cur.kind === "ready" ? { ...cur, boards: fresh } : cur));
-              });
+            if (!exists || b.archivedAt !== null) {
+              void refreshBoardLists();
             } else {
               nextBoards = prev.boards.map((item) =>
                 item.id === b.id ? { ...item, name: b.name, updatedAt: b.updatedAt } : item,
               );
             }
+          } else if (
+            event.payload.kind === "screen" &&
+            event.payload.record.boardId !== prev.snapshot.board.id
+          ) {
+            void refreshBoardLists();
           }
           return { ...prev, boards: nextBoards, snapshot: nextSnapshot };
         });
@@ -390,6 +422,7 @@ export function LiveboardSurface({
 
   const snapshot = loadState.kind === "ready" ? loadState.snapshot : null;
   const boards = loadState.kind === "ready" ? loadState.boards : [];
+  const archivedBoards = loadState.kind === "ready" ? loadState.archivedBoards : [];
   const pages = useMemo(() => (snapshot ? resolveBoardPages(snapshot) : []), [snapshot]);
   const canvasPages = useMemo(() => pages.filter((p) => !isDividerPage(p)), [pages]);
   pagesCountRef.current = canvasPages.length;
@@ -408,7 +441,8 @@ export function LiveboardSurface({
   );
   const isActiveStoryboard = Boolean(activePage && isStoryboardPage(activePage));
   const sidebarOpen =
-    sidebarPref === "open" || (sidebarPref === "auto" && (hasMultiplePages || hasStoryboards));
+    sidebarPref === "open" ||
+    (sidebarPref === "auto" && (hasMultiplePages || hasStoryboards || boards.length > 1));
 
   // Subscribe to automatic server-owned screen working indicators (capture/refresh in progress).
   useEffect(() => {
@@ -446,7 +480,7 @@ export function LiveboardSurface({
   // Report live viewer focus to the server so agents know what Page/Screen the human is viewing.
   const lastFocusKeyRef = useRef<string>("");
   useEffect(() => {
-    if (!snapshot || !host.reportFocus) return;
+    if (!snapshot || !host.reportFocus || viewMode.kind === "boards") return;
     const payload = {
       boardId: snapshot.board.id,
       pageId: resolvedPageId === DEFAULT_PAGE_ID ? null : resolvedPageId,
@@ -699,8 +733,78 @@ export function LiveboardSurface({
       setRestoredCamera(null);
       setActiveStateByScreen({});
       onSelectBoard?.(nextId);
+      onViewChange?.("canvas");
     },
-    [onSelectBoard],
+    [onSelectBoard, onViewChange],
+  );
+
+  const handleOpenBoardsHub = useCallback(() => {
+    if (snapshot) {
+      const curCam = canvasHandleRef.current?.getCamera();
+      if (curCam) {
+        cameraByPageRef.current.set(`${snapshot.board.id}:${resolvedPageId}`, curCam);
+      }
+    }
+    setViewMode({ kind: "boards" });
+    onViewChange?.("boards");
+    void refreshBoardLists();
+  }, [onViewChange, refreshBoardLists, resolvedPageId, snapshot]);
+
+  const handleCreateBoard = useCallback(
+    async (name: string, description: string | null) => {
+      if (!host.createBoard) return;
+      const created = await host.createBoard({ name, description });
+      await loadAll(created.id);
+      setActivePageId(null);
+      setActiveSectionId(null);
+      setSelectedScreenId(null);
+      setRestoredCamera(null);
+      setActiveStateByScreen({});
+      setViewMode({ kind: "canvas" });
+      onSelectBoard?.(created.id);
+      onViewChange?.("canvas");
+    },
+    [host, loadAll, onSelectBoard, onViewChange],
+  );
+
+  const handleRenameBoard = useCallback(
+    async (targetBoardId: string, name: string) => {
+      if (!host.renameBoard) return;
+      const updated = await host.renameBoard(targetBoardId, name);
+      setLoadState((prev) => {
+        if (prev.kind !== "ready") return prev;
+        return {
+          ...prev,
+          boards: prev.boards.map((b) =>
+            b.id === updated.id ? { ...b, name: updated.name, updatedAt: updated.updatedAt } : b,
+          ),
+          snapshot:
+            prev.snapshot && prev.snapshot.board.id === updated.id
+              ? { ...prev.snapshot, board: updated }
+              : prev.snapshot,
+        };
+      });
+    },
+    [host],
+  );
+
+  const handleArchiveBoard = useCallback(
+    async (targetBoardId: string) => {
+      if (!host.archiveBoard) return;
+      await host.archiveBoard(targetBoardId);
+      const nextWanted = activeBoardIdRef.current === targetBoardId ? null : activeBoardIdRef.current;
+      await loadAll(nextWanted);
+    },
+    [host, loadAll],
+  );
+
+  const handleRestoreBoard = useCallback(
+    async (targetBoardId: string) => {
+      if (!host.restoreBoard) return;
+      await host.restoreBoard(targetBoardId);
+      await refreshBoardLists();
+    },
+    [host, refreshBoardLists],
   );
 
   const handleSelectPage = useCallback(
@@ -931,37 +1035,70 @@ export function LiveboardSurface({
         </div>
       )}
 
-      {loadState.kind === "ready" && !snapshot && (
+      {loadState.kind === "ready" && viewMode.kind === "boards" && (
+        <BoardsHub
+          boards={boards}
+          archivedBoards={archivedBoards}
+          activeBoardId={activeBoardId}
+          assetUrl={(hash) => host.assetUrl(hash)}
+          onOpenBoard={handleSelectBoard}
+          onCreateBoard={host.createBoard ? handleCreateBoard : undefined}
+          onRenameBoard={host.renameBoard ? handleRenameBoard : undefined}
+          onArchiveBoard={host.archiveBoard ? handleArchiveBoard : undefined}
+          onRestoreBoard={host.restoreBoard ? handleRestoreBoard : undefined}
+          onOpenConnectAgents={host.getAgentConnections ? () => setConnectOpen(true) : undefined}
+          connectedAgents={connectedAgents}
+          showShortcuts={showShortcuts}
+          onToggleShortcuts={handleToggleShortcuts}
+          theme={theme}
+          onThemeChange={onThemeChange}
+        />
+      )}
+
+      {loadState.kind === "ready" && viewMode.kind !== "boards" && !snapshot && (
         <div className="lb-empty-state" data-liveboard-empty="">
           <h1 className="lb-empty-title">No boards yet</h1>
           <p className="lb-empty-body">
-            Connect your coding agent to capture screens automatically, or create a board via the
-            Liveboard CLI. Screens appear here live as they arrive.
+            Connect your coding agent to capture screens automatically, or create a board right
+            here. Screens appear live as they arrive.
           </p>
-          {host.getAgentConnections && (
-            <button
-              type="button"
-              className="lb-cpill lb-empty-connect-btn"
-              data-connect-agents-btn=""
-              onClick={() => setConnectOpen(true)}
-            >
-              <span className="lb-cpill-ags" aria-hidden="true">
-                {CONNECT_PILL_AGENTS.map((agentId) => (
-                  <span key={agentId} className="lb-cpill-ag">
-                    <AgentIcon agent={agentId} size={15} />
-                  </span>
-                ))}
-              </span>
-              <span className="lb-cpill-l">Connect agents</span>
-            </button>
-          )}
+          <div className="lb-empty-actions">
+            {host.createBoard && (
+              <button
+                type="button"
+                className="lb-hub-new-btn"
+                data-empty-new-board-btn=""
+                onClick={handleOpenBoardsHub}
+              >
+                <IconPlus size={14} />
+                <span>Create a board</span>
+              </button>
+            )}
+            {host.getAgentConnections && (
+              <button
+                type="button"
+                className="lb-cpill lb-empty-connect-btn"
+                data-connect-agents-btn=""
+                onClick={() => setConnectOpen(true)}
+              >
+                <span className="lb-cpill-ags" aria-hidden="true">
+                  {CONNECT_PILL_AGENTS.map((agentId) => (
+                    <span key={agentId} className="lb-cpill-ag">
+                      <AgentIcon agent={agentId} size={15} />
+                    </span>
+                  ))}
+                </span>
+                <span className="lb-cpill-l">Connect agents</span>
+              </button>
+            )}
+          </div>
           <pre className="lb-empty-code">
             {`liveboard board create --name "My App"\nliveboard capture --board <id> --url http://localhost:3000`}
           </pre>
         </div>
       )}
 
-      {loadState.kind === "ready" && snapshot && layout && (
+      {loadState.kind === "ready" && viewMode.kind !== "boards" && snapshot && layout && (
         <>
           {viewMode.kind === "canvas" && (
             <div className="lb-canvas-shell">
@@ -975,6 +1112,9 @@ export function LiveboardSurface({
                   activeSectionId={activeSectionId}
                   canCreatePage={Boolean(host.createPage)}
                   onSelectBoard={handleSelectBoard}
+                  onOpenBoardsHub={handleOpenBoardsHub}
+                  onCreateBoard={host.createBoard ? handleCreateBoard : undefined}
+                  onRenameBoard={host.renameBoard ? handleRenameBoard : undefined}
                   onSelectPage={handleSelectPage}
                   onJumpToSection={(sectionId) => {
                     setActiveSectionId(sectionId);
@@ -1008,6 +1148,16 @@ export function LiveboardSurface({
                       <button
                         type="button"
                         className="lb-icon-btn"
+                        data-boards-home-btn=""
+                        aria-label="All boards"
+                        title="All boards"
+                        onClick={handleOpenBoardsHub}
+                      >
+                        <IconHome size={14} />
+                      </button>
+                      <button
+                        type="button"
+                        className="lb-icon-btn"
                         data-sidebar-toggle=""
                         aria-label="Show pages sidebar"
                         title="Show pages ([)"
@@ -1015,24 +1165,15 @@ export function LiveboardSurface({
                       >
                         <IconSidebarLeftOpen size={15} />
                       </button>
-                      {boards.length > 1 ? (
-                        <select
-                          className="lb-select"
-                          aria-label="Select board"
-                          value={snapshot.board.id}
-                          onChange={(e) => handleSelectBoard(e.target.value)}
-                        >
-                          {boards.map((b) => (
-                            <option key={b.id} value={b.id}>
-                              {b.name}
-                            </option>
-                          ))}
-                        </select>
-                      ) : (
-                        <span className="lb-board-name" data-board-name="">
-                          {snapshot.board.name}
-                        </span>
-                      )}
+                      <button
+                        type="button"
+                        className="lb-hud-board-pill"
+                        data-board-name=""
+                        title="All boards"
+                        onClick={handleOpenBoardsHub}
+                      >
+                        {snapshot.board.name}
+                      </button>
                       {hasMultiplePages && activePage && (
                         <>
                           <span className="lb-divider" aria-hidden="true" />

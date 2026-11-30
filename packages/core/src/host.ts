@@ -4,6 +4,7 @@
 import type {
   AgentConnectionsStatus,
   AgentHarnessId,
+  Board,
   BoardSnapshot,
   BoardSummary,
   LiveboardEvent,
@@ -27,7 +28,17 @@ export interface CreateAnnotationInput {
 
 export interface LiveboardHost {
   listBoards(): Promise<readonly BoardSummary[]>;
+  /** List soft-archived boards for the Boards Hub "Archived" view (optional for older servers). */
+  listArchivedBoards?(): Promise<readonly BoardSummary[]>;
   loadBoard(boardId: string): Promise<BoardSnapshot>;
+  /** Create, rename, archive, or restore boards directly from the Figma-style Boards Hub & switcher. */
+  createBoard?(input: {
+    readonly name: string;
+    readonly description?: string | null;
+  }): Promise<Board>;
+  renameBoard?(boardId: string, name: string): Promise<Board>;
+  archiveBoard?(boardId: string): Promise<Board>;
+  restoreBoard?(boardId: string): Promise<Board>;
   /** Subscribe to live server events from `afterSeq`; returns unsubscribe function. */
   subscribe(
     afterSeq: number,

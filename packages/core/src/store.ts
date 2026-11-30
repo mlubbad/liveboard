@@ -16,6 +16,7 @@ import {
 import { join } from "node:path";
 import {
   LIVEBOARD_SCHEMA_VERSION,
+  resolveFrontStateId,
   type AnnotationReply,
   type Board,
   type BoardSnapshot,
@@ -285,26 +286,54 @@ export class LiveboardStore {
   // -------------------------------------------------------------------------
   // Boards
 
-  listBoards(): BoardSummary[] {
+  listBoards(options?: { readonly archivedOnly?: boolean }): BoardSummary[] {
+    const wantArchived = options?.archivedOnly === true;
     const results: BoardSummary[] = [];
     for (const board of this.boards.values()) {
-      if (board.archivedAt !== null) continue;
+      const isArchived = board.archivedAt !== null;
+      if (wantArchived ? !isArchived : isArchived) continue;
       let pageCount = 0;
+      let storyboardCount = 0;
+      let latestAt = board.updatedAt;
       for (const p of this.pages.values()) {
-        if (p.boardId === board.id && p.deletedAt === null && p.kind !== "divider") pageCount += 1;
+        if (p.boardId !== board.id || p.deletedAt !== null || p.kind === "divider") continue;
+        pageCount += 1;
+        if (p.kind === "storyboard") storyboardCount += 1;
+        if (p.updatedAt > latestAt) latestAt = p.updatedAt;
       }
       let sectionCount = 0;
       for (const s of this.sections.values()) {
-        if (s.boardId === board.id && s.deletedAt === null) sectionCount += 1;
+        if (s.boardId === board.id && s.deletedAt === null) {
+          sectionCount += 1;
+          if (s.updatedAt > latestAt) latestAt = s.updatedAt;
+        }
       }
-      let screenCount = 0;
+      const boardScreens: Screen[] = [];
+      let proposalCount = 0;
       for (const sc of this.screens.values()) {
-        if (sc.boardId === board.id && sc.deletedAt === null) screenCount += 1;
+        if (sc.boardId !== board.id || sc.deletedAt !== null) continue;
+        boardScreens.push(sc);
+        if (sc.capturedAt > latestAt) latestAt = sc.capturedAt;
+        const hasProposed =
+          Boolean(sc.proposal) || Boolean(sc.states?.some((st) => st.kind === "proposed"));
+        if (hasProposed) proposalCount += 1;
+      }
+      boardScreens.sort((a, b) => a.capturedAt.localeCompare(b.capturedAt));
+      const previewHashes: string[] = [];
+      for (const sc of boardScreens) {
+        if (previewHashes.length >= 3) break;
+        const frontId = resolveFrontStateId(sc);
+        const frontState = frontId ? sc.states?.find((st) => st.id === frontId) : null;
+        const hash = frontState?.image?.hash || sc.image.hash;
+        if (hash && !previewHashes.includes(hash)) {
+          previewHashes.push(hash);
+        }
       }
       let openAnnotationCount = 0;
       for (const a of this.annotations.values()) {
-        if (a.boardId === board.id && a.deletedAt === null && a.status === "open") {
-          openAnnotationCount += 1;
+        if (a.boardId === board.id && a.deletedAt === null) {
+          if (a.updatedAt > latestAt) latestAt = a.updatedAt;
+          if (a.status === "open") openAnnotationCount += 1;
         }
       }
       results.push({
@@ -314,10 +343,14 @@ export class LiveboardStore {
         projectPath: board.projectPath,
         threadIds: board.threadIds,
         pageCount: Math.max(pageCount, sectionCount > 0 ? 1 : 0),
+        storyboardCount,
         sectionCount,
-        screenCount,
+        screenCount: boardScreens.length,
+        proposalCount,
         openAnnotationCount,
-        updatedAt: board.updatedAt,
+        previewHashes,
+        updatedAt: latestAt,
+        archivedAt: board.archivedAt,
       });
     }
     return results.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
@@ -394,6 +427,28 @@ export class LiveboardStore {
     };
     this.append({ kind: "board", record: updated });
     return updated;
+  }
+
+  archiveBoard(boardId: string): Board {
+    const current = this.boards.get(boardId);
+    if (!current || current.archivedAt !== null) {
+      throw new Error(`Board "${boardId}" not found.`);
+    }
+    const now = new Date().toISOString();
+    const archived: Board = { ...current, archivedAt: now, updatedAt: now };
+    this.append({ kind: "board", record: archived });
+    return archived;
+  }
+
+  restoreBoard(boardId: string): Board {
+    const current = this.boards.get(boardId);
+    if (!current || current.archivedAt === null) {
+      throw new Error(`Archived board "${boardId}" not found.`);
+    }
+    const now = new Date().toISOString();
+    const restored: Board = { ...current, archivedAt: null, updatedAt: now };
+    this.append({ kind: "board", record: restored });
+    return restored;
   }
 
   // -------------------------------------------------------------------------

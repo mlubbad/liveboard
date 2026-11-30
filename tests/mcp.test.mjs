@@ -359,6 +359,38 @@ try {
   assert.equal(afterV2.states.filter((s) => s.kind !== "proposed").length, 1, "Regular UI states must be preserved");
   assert.equal(protoEntry.states[2].targetScreenId, screenId);
 
+  // Multi-board lifecycle over MCP: create second board, rename, archive, restore + previewHashes
+  const b2Res = await modernClient.callTool({
+    name: LIVEBOARD_MCP_TOOLS.MANAGE_PAGES,
+    arguments: { action: "create_board", title: "Mobile App", description: "iOS & Android flows" },
+  });
+  assert.equal(b2Res.isError, undefined);
+  const b2Id = b2Res.structuredContent.board.id;
+  const renameB2 = await modernClient.callTool({
+    name: LIVEBOARD_MCP_TOOLS.MANAGE_PAGES,
+    arguments: { action: "rename_board", boardId: b2Id, title: "Mobile Checkout" },
+  });
+  assert.equal(renameB2.structuredContent.board.name, "Mobile Checkout");
+  const archB2 = await modernClient.callTool({
+    name: LIVEBOARD_MCP_TOOLS.MANAGE_PAGES,
+    arguments: { action: "archive_board", boardId: b2Id },
+  });
+  assert.equal(archB2.structuredContent.archivedBoardId, b2Id);
+  assert.equal(liveboard.store.listBoards().some((b) => b.id === b2Id), false, "Archived board must leave active list");
+  assert.equal(
+    liveboard.store.listBoards({ archivedOnly: true }).some((b) => b.id === b2Id),
+    true,
+    "Archived board must appear in archived list",
+  );
+  const restB2 = await modernClient.callTool({
+    name: LIVEBOARD_MCP_TOOLS.MANAGE_PAGES,
+    arguments: { action: "restore_board", boardId: b2Id },
+  });
+  assert.equal(restB2.structuredContent.restoredBoardId, b2Id);
+  const activeBoardSummaries = liveboard.store.listBoards();
+  const mainSummary = activeBoardSummaries.find((b) => b.id === boardId);
+  assert.ok(mainSummary && mainSummary.previewHashes.length >= 1, "Board summary must include previewHashes for Figma-style cards");
+
   // View full screen image
   const imgRes = await modernClient.callTool({
     name: LIVEBOARD_MCP_TOOLS.GET_SCREEN_IMAGE,

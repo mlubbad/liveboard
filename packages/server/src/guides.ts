@@ -11,7 +11,7 @@ export const LIVEBOARD_GUIDES: Readonly<Record<LiveboardGuideTopic, string>> = {
 Liveboard is a local, Paper-style infinite canvas of your **real running app**, **HTML mockups & interactive prototypes**, organized into **Pages** (static screens, mockups & states) and **Storyboards** (step-by-step product workflows).
 
 ## Core rules
-1. **Start by checking state:** Call \`liveboard_get_board\` (omit \`boardId\` to inspect the board the user is viewing) and \`liveboard_get_user_focus\` to see which Page, Storyboard, or Screen they are currently looking at.
+1. **Start by checking state:** Call \`liveboard_get_board\` (omit \`boardId\` to inspect all boards and the active board) and \`liveboard_get_user_focus\` to see which Board, Page, Storyboard, or Screen the human is currently viewing. Liveboard supports multiple boards (like Figma files) — create separate boards with \`liveboard_manage_pages({ action: "create_board", title })\` when working on distinct products or major workstreams, and rename/archive/restore them with \`rename_board\` / \`archive_board\` / \`restore_board\`.
 2. **Check for pending requests:** \`liveboard_get_board\` includes \`pendingStoryboards\` — workflows the human clicked **+ New storyboard** to request right from the UI. Pick those up when asked!
 3. **Never steal focus:** Every capture, HTML mockup, state variant, upload, or reply streams live to the open browser over SSE without switching the human's active Page.
 4. **Separate Pages vs Storyboards cleanly:**

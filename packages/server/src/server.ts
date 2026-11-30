@@ -386,6 +386,18 @@ export async function startLiveboardServer(
       const board = store.createBoard(input);
       return { seq: store.currentSeq(), board };
     },
+    async renameBoard(boardId, name) {
+      const board = store.updateBoard(boardId, { name });
+      return { seq: store.currentSeq(), board };
+    },
+    async archiveBoard(boardId) {
+      const board = store.archiveBoard(boardId);
+      return { seq: store.currentSeq(), board };
+    },
+    async restoreBoard(boardId) {
+      const board = store.restoreBoard(boardId);
+      return { seq: store.currentSeq(), board };
+    },
     async getBoardSnapshot(boardId) {
       return store.getBoardSnapshot(boardId);
     },
@@ -943,7 +955,11 @@ export async function startLiveboardServer(
     // Boards collection
     if (pathname === "/api/liveboard/boards") {
       if (method === "GET") {
-        sendJson(res, 200, { seq: store.currentSeq(), boards: store.listBoards() });
+        sendJson(res, 200, {
+          seq: store.currentSeq(),
+          boards: store.listBoards(),
+          archivedBoards: store.listBoards({ archivedOnly: true }),
+        });
         return;
       }
       if (method === "POST") {
@@ -1003,6 +1019,19 @@ export async function startLiveboardServer(
         sendJson(res, 200, { seq: store.currentSeq(), board });
         return;
       }
+      if (method === "DELETE") {
+        const board = store.archiveBoard(boardId);
+        sendJson(res, 200, { seq: store.currentSeq(), board });
+        return;
+      }
+    }
+
+    const restoreBoardMatch = /^\/api\/liveboard\/boards\/([^/]+)\/restore$/u.exec(pathname);
+    if (restoreBoardMatch && method === "POST") {
+      const boardId = decodeURIComponent(restoreBoardMatch[1]!);
+      const board = store.restoreBoard(boardId);
+      sendJson(res, 200, { seq: store.currentSeq(), board });
+      return;
     }
 
     // Pages & Storyboards (Paper-style separate canvases, storyboards, and optional dividers)

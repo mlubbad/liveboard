@@ -1,4 +1,4 @@
-import { StrictMode, useCallback, useMemo, useState } from "react";
+import { StrictMode, useCallback, useEffect, useMemo, useState } from "react";
 import { createRoot } from "react-dom/client";
 import type { ThemeMode } from "@liveboard/core";
 import { LiveboardSurface } from "@liveboard/ui";
@@ -47,6 +47,10 @@ function initialBoardId(): string | null {
   return new URLSearchParams(window.location.search).get("board");
 }
 
+function initialViewMode(): "boards" | "canvas" {
+  return new URLSearchParams(window.location.search).get("view") === "boards" ? "boards" : "canvas";
+}
+
 function App() {
   const host = useMemo(() => createStandaloneHost(), []);
   const [theme, setTheme] = useState<ThemeMode>(initialTheme);
@@ -54,6 +58,16 @@ function App() {
   const [seenAnnotations, setSeenAnnotations] =
     useState<Readonly<Record<string, string>>>(initialSeenAnnotations);
   const [boardId, setBoardId] = useState<string | null>(initialBoardId);
+  const [view, setView] = useState<"boards" | "canvas">(initialViewMode);
+
+  useEffect(() => {
+    const onPopState = () => {
+      setBoardId(initialBoardId());
+      setView(initialViewMode());
+    };
+    window.addEventListener("popstate", onPopState);
+    return () => window.removeEventListener("popstate", onPopState);
+  }, []);
 
   const handleThemeChange = useCallback((next: ThemeMode) => {
     setTheme(next);
@@ -84,16 +98,31 @@ function App() {
 
   const handleSelectBoard = useCallback((nextBoardId: string) => {
     setBoardId(nextBoardId);
+    setView("canvas");
     const url = new URL(window.location.href);
     url.searchParams.set("board", nextBoardId);
-    window.history.replaceState(null, "", url.toString());
+    url.searchParams.delete("view");
+    window.history.pushState(null, "", url.toString());
+  }, []);
+
+  const handleViewChange = useCallback((nextView: "boards" | "canvas") => {
+    setView(nextView);
+    const url = new URL(window.location.href);
+    if (nextView === "boards") {
+      url.searchParams.set("view", "boards");
+    } else {
+      url.searchParams.delete("view");
+    }
+    window.history.pushState(null, "", url.toString());
   }, []);
 
   return (
     <LiveboardSurface
       host={host}
       boardId={boardId}
+      initialView={view}
       onSelectBoard={handleSelectBoard}
+      onViewChange={handleViewChange}
       theme={theme}
       onThemeChange={handleThemeChange}
       showShortcuts={showShortcuts}

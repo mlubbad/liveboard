@@ -3,6 +3,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import {
+  IconBoard,
   IconCheck,
   IconChevron,
   IconComment,
@@ -10,8 +11,11 @@ import {
   IconDiffDeleted,
   IconFileText,
   IconGear,
+  IconHome,
+  IconLayers,
   IconMap,
   IconMoon,
+  IconPencil,
   IconPlus,
   IconReload,
   IconSidebarLeft,
@@ -60,6 +64,13 @@ type AddStoryboardState =
       readonly submitting: boolean;
     };
 
+/** Explicit board-switcher popover state — never inferred from booleans. */
+type BoardSwitcherState =
+  | { readonly kind: "closed" }
+  | { readonly kind: "list" }
+  | { readonly kind: "creating"; readonly name: string; readonly submitting: boolean }
+  | { readonly kind: "renaming"; readonly name: string; readonly submitting: boolean };
+
 const CONNECT_PILL_AGENTS: readonly AgentHarnessId[] = ["claude", "codex", "pi", "opencode"];
 
 export function PagesSidebar({
@@ -71,6 +82,9 @@ export function PagesSidebar({
   activeSectionId = null,
   canCreatePage,
   onSelectBoard,
+  onOpenBoardsHub,
+  onCreateBoard,
+  onRenameBoard,
   onSelectPage,
   onJumpToSection,
   onRestoreScreen,
@@ -92,6 +106,9 @@ export function PagesSidebar({
   activeSectionId?: string | null;
   canCreatePage: boolean;
   onSelectBoard: (boardId: string) => void;
+  onOpenBoardsHub?: () => void;
+  onCreateBoard?: (name: string, description: string | null) => Promise<void>;
+  onRenameBoard?: (boardId: string, name: string) => Promise<void>;
   onSelectPage: (pageId: string) => void;
   onJumpToSection: (sectionId: string) => void;
   onRestoreScreen?: (screenId: string) => void;
@@ -109,13 +126,77 @@ export function PagesSidebar({
   const [addStoryboardState, setAddStoryboardState] = useState<AddStoryboardState>({
     kind: "idle",
   });
+  const [switcherState, setSwitcherState] = useState<BoardSwitcherState>({ kind: "closed" });
   const [deletedOpenByPage, setDeletedOpenByPage] = useState<Readonly<Record<string, boolean>>>({});
   const toggleDeletedForPage = (pageId: string) =>
     setDeletedOpenByPage((prev) => ({ ...prev, [pageId]: !prev[pageId] }));
   const [settingsOpen, setSettingsOpen] = useState(false);
   const settingsWrapRef = useRef<HTMLDivElement | null>(null);
+  const switcherWrapRef = useRef<HTMLDivElement | null>(null);
+  const switcherInputRef = useRef<HTMLInputElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const storyboardInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    if (switcherState.kind === "creating" || switcherState.kind === "renaming") {
+      switcherInputRef.current?.focus();
+      if (switcherState.kind === "renaming") switcherInputRef.current?.select();
+    }
+  }, [switcherState.kind]);
+
+  useEffect(() => {
+    if (switcherState.kind === "closed") return;
+    const onPointerDown = (event: PointerEvent) => {
+      if (switcherWrapRef.current && !switcherWrapRef.current.contains(event.target as Node)) {
+        setSwitcherState({ kind: "closed" });
+      }
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        setSwitcherState({ kind: "closed" });
+      }
+    };
+    window.addEventListener("pointerdown", onPointerDown);
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => {
+      window.removeEventListener("pointerdown", onPointerDown);
+      window.removeEventListener("keydown", onKeyDown, true);
+    };
+  }, [switcherState.kind]);
+
+  const submitNewBoard = async () => {
+    if (switcherState.kind !== "creating" || switcherState.submitting || !onCreateBoard) return;
+    const trimmed = switcherState.name.trim();
+    if (!trimmed) {
+      setSwitcherState({ kind: "list" });
+      return;
+    }
+    setSwitcherState({ kind: "creating", name: trimmed, submitting: true });
+    try {
+      await onCreateBoard(trimmed, null);
+      setSwitcherState({ kind: "closed" });
+    } catch {
+      setSwitcherState({ kind: "creating", name: trimmed, submitting: false });
+    }
+  };
+
+  const submitRenameBoard = async () => {
+    if (switcherState.kind !== "renaming" || switcherState.submitting || !onRenameBoard) return;
+    const trimmed = switcherState.name.trim();
+    if (!trimmed || trimmed === boardName) {
+      setSwitcherState({ kind: "closed" });
+      return;
+    }
+    setSwitcherState({ kind: "renaming", name: trimmed, submitting: true });
+    try {
+      await onRenameBoard(boardId, trimmed);
+      setSwitcherState({ kind: "closed" });
+    } catch {
+      setSwitcherState({ kind: "renaming", name: trimmed, submitting: false });
+    }
+  };
 
   useEffect(() => {
     if (!settingsOpen) return;
@@ -200,25 +281,191 @@ export function PagesSidebar({
       aria-label="Board pages"
     >
       <div className="lb-sidebar-head">
-        <div className="lb-sidebar-brand">
-          {boards.length > 1 ? (
-            <select
-              className="lb-sidebar-board-select"
-              aria-label="Select board"
-              value={boardId}
-              onChange={(e) => onSelectBoard(e.target.value)}
+        <div className="lb-sidebar-brand" ref={switcherWrapRef}>
+          {onOpenBoardsHub && (
+            <button
+              type="button"
+              className="lb-icon-btn lb-sidebar-home-btn"
+              data-boards-home-btn=""
+              aria-label="All boards"
+              title="All boards"
+              onClick={onOpenBoardsHub}
             >
-              {boards.map((b) => (
-                <option key={b.id} value={b.id}>
-                  {b.name}
-                </option>
-              ))}
-            </select>
-          ) : (
-            <span className="lb-sidebar-board-name" data-board-name="" title={boardName}>
-              {boardName}
-            </span>
+              <IconHome size={14} />
+            </button>
           )}
+          <div className="lb-board-switcher-anchor">
+            <button
+              type="button"
+              className={`lb-board-switcher-btn ${switcherState.kind !== "closed" ? "lb-board-switcher-btn-open" : ""}`}
+              data-board-switcher-btn=""
+              aria-haspopup="menu"
+              aria-expanded={switcherState.kind !== "closed"}
+              title={boardName}
+              onClick={() =>
+                setSwitcherState((cur) => (cur.kind === "closed" ? { kind: "list" } : { kind: "closed" }))
+              }
+            >
+              <span className="lb-sidebar-board-name" data-board-name="">
+                {boardName}
+              </span>
+              <span className="lb-board-switcher-caret" aria-hidden="true">
+                <IconChevron size={11} />
+              </span>
+            </button>
+
+            {switcherState.kind !== "closed" && (
+              <div
+                className="lb-board-switcher-popover"
+                data-board-switcher-popover=""
+                role="menu"
+                aria-label="Switch board"
+              >
+                <div className="lb-board-switcher-head">
+                  <span>Boards</span>
+                  {onCreateBoard && (
+                    <button
+                      type="button"
+                      className="lb-icon-btn lb-board-switcher-add"
+                      data-switcher-new-board-btn=""
+                      aria-label="New board"
+                      title="New board"
+                      onClick={() =>
+                        setSwitcherState({ kind: "creating", name: "", submitting: false })
+                      }
+                    >
+                      <IconPlus size={13} />
+                    </button>
+                  )}
+                </div>
+
+                {switcherState.kind === "creating" && (
+                  <form
+                    className="lb-board-switcher-form"
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      void submitNewBoard();
+                    }}
+                  >
+                    <input
+                      ref={switcherInputRef}
+                      type="text"
+                      className="lb-sidebar-add-input"
+                      data-switcher-new-board-input=""
+                      placeholder="New board name…"
+                      value={switcherState.name}
+                      disabled={switcherState.submitting}
+                      onChange={(e) =>
+                        setSwitcherState({
+                          kind: "creating",
+                          name: e.target.value,
+                          submitting: false,
+                        })
+                      }
+                    />
+                  </form>
+                )}
+
+                {switcherState.kind === "renaming" && (
+                  <form
+                    className="lb-board-switcher-form"
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      void submitRenameBoard();
+                    }}
+                  >
+                    <input
+                      ref={switcherInputRef}
+                      type="text"
+                      className="lb-sidebar-add-input"
+                      data-switcher-rename-input=""
+                      placeholder="Board name…"
+                      value={switcherState.name}
+                      disabled={switcherState.submitting}
+                      onChange={(e) =>
+                        setSwitcherState({
+                          kind: "renaming",
+                          name: e.target.value,
+                          submitting: false,
+                        })
+                      }
+                    />
+                  </form>
+                )}
+
+                <div className="lb-board-switcher-list">
+                  {boards.map((b) => {
+                    const isCurrent = b.id === boardId;
+                    return (
+                      <button
+                        key={b.id}
+                        type="button"
+                        role="menuitem"
+                        className={`lb-board-switcher-item ${isCurrent ? "lb-board-switcher-item-active" : ""}`}
+                        data-switcher-board={b.id}
+                        onClick={() => {
+                          setSwitcherState({ kind: "closed" });
+                          if (!isCurrent) onSelectBoard(b.id);
+                        }}
+                      >
+                        <span className="lb-board-switcher-item-icon" aria-hidden="true">
+                          <IconBoard size={13} />
+                        </span>
+                        <span className="lb-board-switcher-item-name">{b.name}</span>
+                        <span className="lb-board-switcher-item-meta">
+                          <IconLayers size={10} />
+                          <span>{b.screenCount}</span>
+                        </span>
+                        {isCurrent && (
+                          <span className="lb-board-switcher-check" aria-hidden="true">
+                            <IconCheck size={12} />
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {(onRenameBoard || onOpenBoardsHub) && (
+                  <div className="lb-board-switcher-foot">
+                    {onRenameBoard && (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="lb-board-switcher-action"
+                        data-switcher-rename-btn=""
+                        onClick={() =>
+                          setSwitcherState({
+                            kind: "renaming",
+                            name: boardName,
+                            submitting: false,
+                          })
+                        }
+                      >
+                        <IconPencil size={12} />
+                        <span>Rename board</span>
+                      </button>
+                    )}
+                    {onOpenBoardsHub && (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="lb-board-switcher-action"
+                        data-switcher-all-boards-btn=""
+                        onClick={() => {
+                          setSwitcherState({ kind: "closed" });
+                          onOpenBoardsHub();
+                        }}
+                      >
+                        <IconHome size={12} />
+                        <span>All boards</span>
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
         </div>
         <div className="lb-sidebar-head-actions">
           {onToggleShortcuts && (
