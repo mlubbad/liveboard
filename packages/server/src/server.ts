@@ -14,9 +14,11 @@ import {
   type LiveboardEvent,
   type LiveboardRegistry,
   type MarkupElement,
+  type PageKind,
   type Point,
   type Screen,
   type ScreenActivity,
+  type StoryboardBeatMeta,
   type ThemeMode,
   type ViewerFocus,
 } from "@liveboard/core";
@@ -189,6 +191,7 @@ export async function startLiveboardServer(
       readonly theme?: ThemeMode | null;
       readonly commit?: string | null;
       readonly note?: string | null;
+      readonly beat?: StoryboardBeatMeta | null;
       readonly position?: Point | null;
       readonly capture: CaptureSpec;
     },
@@ -197,11 +200,9 @@ export async function startLiveboardServer(
       body.sectionId?.trim()
         ? body.sectionId.trim()
         : body.sectionTitle?.trim()
-          ? store.createSection({
-              boardId,
+          ? store.findOrCreateSectionByTitle(boardId, body.sectionTitle, {
               pageId: body.pageId,
               pageTitle: body.pageTitle,
-              title: body.sectionTitle,
             }).id
           : store.ensureDefaultSection(boardId, "Screens", {
               pageId: body.pageId,
@@ -228,6 +229,7 @@ export async function startLiveboardServer(
         theme: body.theme ?? body.capture.colorScheme ?? null,
         commit: body.commit ?? null,
         note: body.note ?? null,
+        beat: body.beat ?? null,
         position: body.position ?? null,
         image: {
           hash,
@@ -292,7 +294,7 @@ export async function startLiveboardServer(
     },
   ): Promise<Buffer | null> => {
     const screen = store.getScreen(screenId);
-    if (!screen) return null;
+    if (!screen || !screen.image.hash) return null;
     const asset = store.readAsset(screen.image.hash);
     if (!asset) return null;
     if (opts?.annotated === false) return asset.buffer;
@@ -362,11 +364,9 @@ export async function startLiveboardServer(
         input.sectionId?.trim()
           ? input.sectionId.trim()
           : input.sectionTitle?.trim()
-            ? store.createSection({
-                boardId,
+            ? store.findOrCreateSectionByTitle(boardId, input.sectionTitle, {
                 pageId: input.pageId,
                 pageTitle: input.pageTitle,
-                title: input.sectionTitle,
               }).id
             : store.ensureDefaultSection(boardId, "Screens", {
                 pageId: input.pageId,
@@ -383,12 +383,50 @@ export async function startLiveboardServer(
         stateLabel: input.stateLabel ?? null,
         persona: input.persona ?? null,
         theme: input.theme ?? null,
+        note: input.note ?? null,
+        beat: input.beat ?? null,
         image: {
           hash,
           naturalWidth,
           naturalHeight,
           width: Math.round(naturalWidth / scale),
           height: Math.round(naturalHeight / scale),
+          contentType: "image/png",
+        },
+        captureSpec: null,
+      });
+      return { seq: store.currentSeq(), screen };
+    },
+    async addSystemBeat(boardId, input) {
+      const sectionId =
+        input.sectionId?.trim()
+          ? input.sectionId.trim()
+          : input.sectionTitle?.trim()
+            ? store.findOrCreateSectionByTitle(boardId, input.sectionTitle, {
+                pageId: input.pageId,
+                pageTitle: input.pageTitle,
+              }).id
+            : store.ensureDefaultSection(boardId, "Flow", {
+                pageId: input.pageId,
+                pageTitle: input.pageTitle,
+              }).id;
+      const screen = store.upsertScreen({
+        id: input.id,
+        boardId,
+        sectionId,
+        title: input.title,
+        note: input.description ?? null,
+        beat: {
+          kind: "system",
+          transitionLabel: input.transitionLabel ?? null,
+          branchLabel: input.branchLabel ?? null,
+        },
+        image: {
+          hash: "",
+          naturalWidth: 560,
+          naturalHeight: 340,
+          width: 560,
+          height: 340,
           contentType: "image/png",
         },
         captureSpec: null,
@@ -641,13 +679,18 @@ export async function startLiveboardServer(
       }
     }
 
-    // Pages (Paper-style separate canvases and optional dividers inside a board)
+    // Pages & Storyboards (Paper-style separate canvases, storyboards, and optional dividers)
     const createPageMatch = /^\/api\/liveboard\/boards\/([^/]+)\/pages$/u.exec(pathname);
     if (createPageMatch && method === "POST") {
       const boardId = decodeURIComponent(createPageMatch[1]!);
       const body = await readJsonBody(req);
-      const kind = body.kind === "divider" ? "divider" : "page";
-      if (kind === "page" && (typeof body.title !== "string" || body.title.trim() === "")) {
+      const kind: PageKind =
+        body.kind === "divider"
+          ? "divider"
+          : body.kind === "storyboard"
+            ? "storyboard"
+            : "page";
+      if (kind !== "divider" && (typeof body.title !== "string" || body.title.trim() === "")) {
         throw new HttpError(400, "Field 'title' is required.");
       }
       const page = store.createPage({
@@ -656,6 +699,11 @@ export async function startLiveboardServer(
         kind,
         title: typeof body.title === "string" ? body.title : "",
         description: typeof body.description === "string" ? body.description : null,
+        requestPrompt: typeof body.requestPrompt === "string" ? body.requestPrompt : null,
+        requestStatus:
+          body.requestStatus === "pending" || body.requestStatus === "ready"
+            ? body.requestStatus
+            : undefined,
       });
       sendJson(res, 201, { seq: store.currentSeq(), page });
       return;
@@ -742,10 +790,34 @@ export async function startLiveboardServer(
           body.theme === "light" || body.theme === "dark" ? (body.theme as ThemeMode) : null,
         commit: typeof body.commit === "string" ? body.commit : null,
         note: typeof body.note === "string" ? body.note : null,
+        beat: parseBeatMeta(body.beat),
         position: isPoint(body.position) ? body.position : null,
         capture: spec as CaptureSpec,
       });
       sendJson(res, 201, { seq: store.currentSeq(), screen });
+      return;
+    }
+
+    // Add a behind-the-scenes / automated system beat card to a Storyboard (no screenshot needed)
+    const systemBeatMatch = /^\/api\/liveboard\/boards\/([^/]+)\/screens\/system-beat$/u.exec(pathname);
+    if (systemBeatMatch && method === "POST") {
+      const boardId = decodeURIComponent(systemBeatMatch[1]!);
+      const body = await readJsonBody(req);
+      if (typeof body.title !== "string" || body.title.trim() === "") {
+        throw new HttpError(400, "Field 'title' is required.");
+      }
+      const resBeat = await mcpBackend.addSystemBeat(boardId, {
+        id: typeof body.id === "string" ? body.id : undefined,
+        pageId: typeof body.pageId === "string" ? body.pageId : undefined,
+        pageTitle: typeof body.pageTitle === "string" ? body.pageTitle : undefined,
+        sectionId: typeof body.sectionId === "string" ? body.sectionId : undefined,
+        sectionTitle: typeof body.sectionTitle === "string" ? body.sectionTitle : undefined,
+        title: body.title.trim(),
+        description: typeof body.description === "string" ? body.description : null,
+        transitionLabel: typeof body.transitionLabel === "string" ? body.transitionLabel : null,
+        branchLabel: typeof body.branchLabel === "string" ? body.branchLabel : null,
+      });
+      sendJson(res, 201, resBeat);
       return;
     }
 
@@ -778,7 +850,7 @@ export async function startLiveboardServer(
         typeof body.sectionId === "string" && body.sectionId.trim() !== ""
           ? body.sectionId.trim()
           : typeof body.sectionTitle === "string" && body.sectionTitle.trim() !== ""
-            ? store.createSection({ boardId, pageId, pageTitle, title: body.sectionTitle }).id
+            ? store.findOrCreateSectionByTitle(boardId, body.sectionTitle, { pageId, pageTitle }).id
             : store.ensureDefaultSection(boardId, "Screens", { pageId, pageTitle }).id;
 
       const dims = readPngDimensions(buffer);
@@ -810,6 +882,7 @@ export async function startLiveboardServer(
           body.theme === "light" || body.theme === "dark" ? (body.theme as ThemeMode) : null,
         commit: typeof body.commit === "string" ? body.commit : null,
         note: typeof body.note === "string" ? body.note : null,
+        beat: parseBeatMeta(body.beat),
         position: isPoint(body.position) ? body.position : null,
         image: {
           hash,
@@ -1084,4 +1157,19 @@ function isPoint(value: unknown): value is Point {
     typeof (value as Point).x === "number" &&
     typeof (value as Point).y === "number"
   );
+}
+
+function parseBeatMeta(value: unknown): StoryboardBeatMeta | null {
+  if (!value || typeof value !== "object") return null;
+  const raw = value as Record<string, unknown>;
+  const kind = raw.kind === "system" ? "system" : "user";
+  const transitionLabel =
+    typeof raw.transitionLabel === "string" && raw.transitionLabel.trim()
+      ? raw.transitionLabel.trim()
+      : null;
+  const branchLabel =
+    typeof raw.branchLabel === "string" && raw.branchLabel.trim()
+      ? raw.branchLabel.trim()
+      : null;
+  return { kind, transitionLabel, branchLabel };
 }

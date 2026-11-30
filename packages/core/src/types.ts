@@ -116,17 +116,33 @@ export interface Board {
   readonly archivedAt: string | null;
 }
 
+export type PageKind = "page" | "storyboard" | "divider";
+
 export interface Page {
   readonly id: string;
   readonly boardId: string;
-  /** "page" is a canvas; "divider" is a visual separator in the sidebar list. */
-  readonly kind?: "page" | "divider";
+  /** "page" is a static-screen canvas; "storyboard" is a stepped workflow journey; "divider" is a sidebar separator. */
+  readonly kind?: PageKind;
   readonly title: string;
   readonly description: string | null;
+  /** Optional workflow request prompt authored from the UI for an agent to fulfill over MCP or Inbox. */
+  readonly requestPrompt?: string | null;
+  /** Explicit lifecycle state for UI-requested storyboards. */
+  readonly requestStatus?: "pending" | "ready" | null;
   readonly sectionOrder: readonly string[];
   readonly createdAt: string;
   readonly updatedAt: string;
   readonly deletedAt: string | null;
+}
+
+/** Optional storyboard beat metadata attached to a screen/card on a Storyboard page. */
+export interface StoryboardBeatMeta {
+  /** "user" = human-facing UI screen; "system" = behind-the-scenes automated step. */
+  readonly kind: "user" | "system";
+  /** Short action label on the arrow leading into this beat (e.g. "Clicks Send invite"). */
+  readonly transitionLabel?: string | null;
+  /** Optional branch tag (e.g. "Card declined", "Signed in"). */
+  readonly branchLabel?: string | null;
 }
 
 /** Ephemeral live viewer state reported by the UI so agents know what the human is looking at. */
@@ -229,6 +245,8 @@ export interface Screen {
   readonly theme: ThemeMode | null;
   readonly commit: string | null;
   readonly note: string | null;
+  /** Optional storyboard beat metadata (step kind, incoming transition label, branch). */
+  readonly beat?: StoryboardBeatMeta | null;
   /** Optional explicit world position; when null, the Paper-style layout engine places it. */
   readonly position: Point | null;
   readonly image: ScreenImage;

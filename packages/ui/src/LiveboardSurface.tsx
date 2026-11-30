@@ -3,10 +3,22 @@
 // Explicit LoadState and ViewMode discriminated unions — no implicit state machines.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Maximize, Minus, Moon, PanelLeftOpen, Plus, Sun } from "lucide-react";
+import {
+  Check,
+  ChevronLeft,
+  ChevronRight,
+  Copy,
+  Maximize,
+  Minus,
+  Moon,
+  PanelLeftOpen,
+  Plus,
+  Sun,
+} from "lucide-react";
 import {
   DEFAULT_PAGE_ID,
   isDividerPage,
+  isStoryboardPage,
   layoutBoard,
   orderedSectionsForPage,
   resolveBoardPages,
@@ -18,6 +30,7 @@ import {
   type Camera,
   type LiveboardEvent,
   type LiveboardHost,
+  type Page,
   type ScreenActivity,
   type ScreenAnnotation,
   type ThemeMode,
@@ -32,6 +45,37 @@ import { MARKUP_COLORS, ToolPill } from "./ToolPill";
 
 /** The four signature Plannotator agent marks shown on the Connect agents pill. */
 const CONNECT_PILL_AGENTS: readonly AgentHarnessId[] = ["claude", "codex", "pi", "opencode"];
+
+function buildStoryboardAgentPrompt(boardName: string, page: Page): string {
+  const details = page.requestPrompt?.trim()
+    ? `\n\nWorkflow to capture:\n${page.requestPrompt.trim()}`
+    : "";
+  return `Build the "${page.title}" Storyboard in Liveboard (board "${boardName}", storyboard pageId "${page.id}").${details}\n\nFirst call liveboard_get_guide({ topic: "storyboard" }), then capture each user beat with liveboard_capture_screen (setting pageId: "${page.id}" and transitionLabel on incoming arrows) and add any automated backend steps with liveboard_manage_pages({ action: "add_system_beat", pageId: "${page.id}", ... }).`;
+}
+
+async function copyToClipboard(text: string): Promise<boolean> {
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch {
+    // fallback below
+  }
+  try {
+    const ta = document.createElement("textarea");
+    ta.value = text;
+    ta.style.position = "fixed";
+    ta.style.opacity = "0";
+    document.body.appendChild(ta);
+    ta.select();
+    const ok = document.execCommand("copy");
+    document.body.removeChild(ta);
+    return ok;
+  } catch {
+    return false;
+  }
+}
 
 /** Explicit sidebar visibility preference — auto opens when a board has 2+ Pages. */
 type SidebarPreference = "auto" | "open" | "closed";
@@ -116,6 +160,8 @@ export function LiveboardSurface({
   const [activeActivities, setActiveActivities] = useState<readonly ScreenActivity[]>([]);
   const [connectOpen, setConnectOpen] = useState(false);
   const [connectedAgents, setConnectedAgents] = useState<readonly AgentHarnessId[]>([]);
+  const [activeBeatIndex, setActiveBeatIndex] = useState(0);
+  const [copiedStoryboardId, setCopiedStoryboardId] = useState<string | null>(null);
 
   const canvasHandleRef = useRef<CanvasHandle | null>(null);
   const zoomReadoutRef = useRef<HTMLSpanElement | null>(null);
@@ -270,8 +316,13 @@ export function LiveboardSurface({
     [canvasPages, resolvedPageId],
   );
   const hasMultiplePages = canvasPages.length > 1;
+  const hasStoryboards = useMemo(
+    () => canvasPages.some((p) => isStoryboardPage(p)),
+    [canvasPages],
+  );
+  const isActiveStoryboard = Boolean(activePage && isStoryboardPage(activePage));
   const sidebarOpen =
-    sidebarPref === "open" || (sidebarPref === "auto" && hasMultiplePages);
+    sidebarPref === "open" || (sidebarPref === "auto" && (hasMultiplePages || hasStoryboards));
 
   // Subscribe to automatic server-owned screen working indicators (capture/refresh in progress).
   useEffect(() => {
@@ -392,6 +443,7 @@ export function LiveboardSurface({
       const saved = cameraByPageRef.current.get(`${snapshot.board.id}:${nextPageId}`) ?? null;
       setRestoredCamera(saved);
       setActivePageId(nextPageId);
+      setActiveBeatIndex(0);
       setSelectedScreenId(null);
     },
     [resolvedPageId, snapshot],
@@ -425,10 +477,92 @@ export function LiveboardSurface({
       }
       setRestoredCamera(null);
       setActivePageId(created.id);
+      setActiveBeatIndex(0);
       setSelectedScreenId(null);
     },
     [host, resolvedPageId, snapshot],
   );
+
+  const handleCreateStoryboard = useCallback(
+    async (title: string, requestPrompt: string | null) => {
+      if (!snapshot || !host.createPage) return;
+      const created = await host.createPage(snapshot.board.id, {
+        kind: "storyboard",
+        title,
+        requestPrompt,
+        requestStatus: "pending",
+      });
+      setLoadState((prev) => {
+        if (prev.kind !== "ready" || !prev.snapshot || prev.snapshot.board.id !== snapshot.board.id) {
+          return prev;
+        }
+        const exists = (prev.snapshot.pages ?? []).some((p) => p.id === created.id);
+        const nextPages = exists ? prev.snapshot.pages : [...(prev.snapshot.pages ?? []), created];
+        const nextOrder = prev.snapshot.board.pageOrder.includes(created.id)
+          ? prev.snapshot.board.pageOrder
+          : [...prev.snapshot.board.pageOrder, created.id];
+        return {
+          ...prev,
+          snapshot: {
+            ...prev.snapshot,
+            board: { ...prev.snapshot.board, pageOrder: nextOrder },
+            pages: nextPages,
+          },
+        };
+      });
+      if (host.dispatchStoryboardRequest) {
+        void host.dispatchStoryboardRequest(created).catch(() => {});
+      }
+      const curCam = canvasHandleRef.current?.getCamera();
+      if (curCam) {
+        cameraByPageRef.current.set(`${snapshot.board.id}:${resolvedPageId}`, curCam);
+      }
+      setRestoredCamera(null);
+      setActivePageId(created.id);
+      setActiveBeatIndex(0);
+      setSelectedScreenId(null);
+    },
+    [host, resolvedPageId, snapshot],
+  );
+
+  const jumpToBeat = useCallback(
+    (index: number) => {
+      if (orderedScreens.length === 0) return;
+      const clamped = Math.max(0, Math.min(orderedScreens.length - 1, index));
+      const target = orderedScreens[clamped];
+      if (!target) return;
+      setActiveBeatIndex(clamped);
+      setSelectedScreenId(target.id);
+      canvasHandleRef.current?.jumpToScreen(target.id);
+    },
+    [orderedScreens],
+  );
+
+  // ArrowLeft / ArrowRight step cleanly through Storyboard beats in Canvas mode.
+  useEffect(() => {
+    if (!isActiveStoryboard || viewMode.kind !== "canvas" || orderedScreens.length === 0 || connectOpen) {
+      return;
+    }
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.metaKey || event.ctrlKey || event.altKey) return;
+      const target = event.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable)
+      ) {
+        return;
+      }
+      if (event.key === "ArrowRight") {
+        event.preventDefault();
+        jumpToBeat(activeBeatIndex + 1);
+      } else if (event.key === "ArrowLeft") {
+        event.preventDefault();
+        jumpToBeat(activeBeatIndex - 1);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [activeBeatIndex, connectOpen, isActiveStoryboard, jumpToBeat, orderedScreens.length, viewMode.kind]);
 
   const handleFocusScreen = useCallback((screenId: string, returnCamera: Camera) => {
     setSelectedScreenId(screenId);
@@ -531,6 +665,7 @@ export function LiveboardSurface({
                     canvasHandleRef.current?.jumpToSection(sectionId)
                   }
                   onCreatePage={host.createPage ? handleCreatePage : undefined}
+                  onCreateStoryboard={host.createPage ? handleCreateStoryboard : undefined}
                   onOpenConnectAgents={
                     host.getAgentConnections ? () => setConnectOpen(true) : undefined
                   }
@@ -589,23 +724,72 @@ export function LiveboardSurface({
                     )}
                     <span className="lb-count-pill" data-screen-count="">
                       {orderedScreens.length}{" "}
-                      {orderedScreens.length === 1 ? "screen" : "screens"}
+                      {isActiveStoryboard
+                        ? orderedScreens.length === 1
+                          ? "beat"
+                          : "beats"
+                        : orderedScreens.length === 1
+                          ? "screen"
+                          : "screens"}
                     </span>
                   </div>
 
-                  {layout.sections.length > 1 && (
-                    <nav className="lb-section-nav" aria-label="Sections">
-                      {layout.sections.map((s) => (
-                        <button
-                          key={s.section.id}
-                          type="button"
-                          className="lb-nav-pill"
-                          onClick={() => canvasHandleRef.current?.jumpToSection(s.section.id)}
-                        >
-                          {s.section.title}
-                        </button>
-                      ))}
+                  {isActiveStoryboard && orderedScreens.length > 0 ? (
+                    <nav
+                      className="lb-storyboard-stepper"
+                      data-storyboard-stepper=""
+                      aria-label="Storyboard beats"
+                    >
+                      <button
+                        type="button"
+                        className="lb-icon-btn lb-stepper-arrow"
+                        data-stepper-prev=""
+                        aria-label="Previous beat"
+                        disabled={activeBeatIndex <= 0}
+                        onClick={() => jumpToBeat(activeBeatIndex - 1)}
+                      >
+                        <ChevronLeft size={14} />
+                      </button>
+                      <div className="lb-stepper-beats">
+                        {orderedScreens.map((sc, idx) => (
+                          <button
+                            key={sc.id}
+                            type="button"
+                            className={`lb-stepper-pill ${idx === activeBeatIndex ? "lb-stepper-pill-active" : ""}`}
+                            data-stepper-beat={idx}
+                            onClick={() => jumpToBeat(idx)}
+                          >
+                            <span className="lb-stepper-num">{idx + 1}</span>
+                            <span className="lb-stepper-label">{sc.title}</span>
+                          </button>
+                        ))}
+                      </div>
+                      <button
+                        type="button"
+                        className="lb-icon-btn lb-stepper-arrow"
+                        data-stepper-next=""
+                        aria-label="Next beat"
+                        disabled={activeBeatIndex >= orderedScreens.length - 1}
+                        onClick={() => jumpToBeat(activeBeatIndex + 1)}
+                      >
+                        <ChevronRight size={14} />
+                      </button>
                     </nav>
+                  ) : (
+                    layout.sections.length > 1 && (
+                      <nav className="lb-section-nav" aria-label="Sections">
+                        {layout.sections.map((s) => (
+                          <button
+                            key={s.section.id}
+                            type="button"
+                            className="lb-nav-pill"
+                            onClick={() => canvasHandleRef.current?.jumpToSection(s.section.id)}
+                          >
+                            {s.section.title}
+                          </button>
+                        ))}
+                      </nav>
+                    )
                   )}
 
                   <div className="lb-hud-group">
@@ -707,12 +891,70 @@ export function LiveboardSurface({
                 />
 
                 {orderedScreens.length === 0 && (
-                  <div className="lb-empty-state" data-page-empty="">
-                    <p className="lb-empty-title">{activePage?.title ?? "Empty page"}</p>
-                    <p className="lb-empty-body">
-                      Capture or upload screens to this page with{" "}
-                      <code>--page {resolvedPageId}</code>.
-                    </p>
+                  <div
+                    className="lb-empty-state"
+                    data-page-empty=""
+                    data-storyboard-empty={isActiveStoryboard ? activePage?.id : undefined}
+                  >
+                    {isActiveStoryboard && activePage ? (
+                      <div className="lb-sb-request-card">
+                        <div className="lb-sb-request-kicker">
+                          <span className="lb-sb-request-dot" aria-hidden="true" />
+                          <span>Waiting for agent to build storyboard</span>
+                        </div>
+                        <h2 className="lb-empty-title">{activePage.title}</h2>
+                        {activePage.requestPrompt ? (
+                          <p className="lb-sb-request-prompt">{activePage.requestPrompt}</p>
+                        ) : (
+                          <p className="lb-empty-body">
+                            Copy the prompt below and paste it into your connected agent, or ask
+                            your agent directly over MCP to capture beats onto this storyboard.
+                          </p>
+                        )}
+                        <div className="lb-sb-request-actions">
+                          <button
+                            type="button"
+                            className="lb-prompt-pill lb-prompt-pill-featured"
+                            data-copy-storyboard-prompt=""
+                            onClick={() => {
+                              const prompt = buildStoryboardAgentPrompt(
+                                snapshot.board.name,
+                                activePage,
+                              );
+                              void copyToClipboard(prompt).then((ok) => {
+                                if (ok) {
+                                  setCopiedStoryboardId(activePage.id);
+                                  window.setTimeout(() => {
+                                    setCopiedStoryboardId((cur) =>
+                                      cur === activePage.id ? null : cur,
+                                    );
+                                  }, 1800);
+                                }
+                              });
+                            }}
+                          >
+                            {copiedStoryboardId === activePage.id ? (
+                              <Check size={13} />
+                            ) : (
+                              <Copy size={13} />
+                            )}
+                            <span>
+                              {copiedStoryboardId === activePage.id
+                                ? "Copied prompt for agent"
+                                : "Copy prompt for agent"}
+                            </span>
+                          </button>
+                        </div>
+                      </div>
+                    ) : (
+                      <>
+                        <p className="lb-empty-title">{activePage?.title ?? "Empty page"}</p>
+                        <p className="lb-empty-body">
+                          Capture or upload screens to this page with{" "}
+                          <code>--page {resolvedPageId}</code>.
+                        </p>
+                      </>
+                    )}
                   </div>
                 )}
 

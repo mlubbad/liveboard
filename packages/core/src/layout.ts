@@ -6,6 +6,8 @@ import type { BoardSnapshot, Camera, Page, Point, Rect, Screen, Section, Size } 
 
 /** Paper's exact spacing between adjacent artboards (horizontal and vertical). */
 export const ARTBOARD_GAP = 80;
+/** Generous horizontal breathing room on Storyboards for directional transition arrows + legible labels. */
+export const STORYBOARD_GAP = 260;
 /** Space between distinct sections/groups on the canvas. */
 export const SECTION_GAP = 180;
 /** Section heading height and gap above its first row of artboards. */
@@ -32,6 +34,7 @@ export interface ScreenLayout {
 }
 
 export interface BoardLayout {
+  readonly isStoryboard: boolean;
   readonly sections: readonly SectionLayout[];
   readonly byScreenId: ReadonlyMap<string, ScreenLayout>;
   readonly bounds: Rect;
@@ -41,6 +44,10 @@ export const DEFAULT_PAGE_ID = "__default__" as const;
 
 export function isDividerPage(page: Page): boolean {
   return page.kind === "divider";
+}
+
+export function isStoryboardPage(page: Page): boolean {
+  return page.kind === "storyboard";
 }
 
 /** Ordered active Pages (and dividers) in a board; synthesizes one default page for legacy single-canvas boards. */
@@ -130,6 +137,14 @@ function orderedScreensForSection(section: Section, screens: readonly Screen[]):
 }
 
 export function layoutBoard(snapshot: BoardSnapshot, pageId?: string | null): BoardLayout {
+  const pages = resolveBoardPages(snapshot);
+  const targetPage =
+    pageId && pageId !== DEFAULT_PAGE_ID
+      ? pages.find((p) => p.id === pageId) ?? null
+      : pages.find((p) => !isDividerPage(p)) ?? null;
+  const isStoryboard = Boolean(targetPage && isStoryboardPage(targetPage));
+  const horizGap = isStoryboard ? STORYBOARD_GAP : ARTBOARD_GAP;
+
   const sections = orderedSectionsForPage(snapshot, pageId ?? null);
   const sectionLayouts: SectionLayout[] = [];
   const byScreenId = new Map<string, ScreenLayout>();
@@ -149,7 +164,14 @@ export function layoutBoard(snapshot: BoardSnapshot, pageId?: string | null): Bo
 
   for (const section of sections) {
     const screens = orderedScreensForSection(section, snapshot.screens);
-    const cols = Math.max(1, section.columns ?? DEFAULT_SECTION_COLUMNS);
+    // Storyboards flow left-to-right in one clean journey strip unless columns is explicitly capped.
+    const cols = Math.max(
+      1,
+      section.columns ?? (isStoryboard ? Math.max(screens.length, 1) : DEFAULT_SECTION_COLUMNS),
+    );
+    const maxBeatHeight = isStoryboard
+      ? screens.reduce((m, s) => Math.max(m, s.image.height), 0)
+      : 0;
 
     const headerX = BOARD_MARGIN;
     const headerY = cursorY;
@@ -181,9 +203,12 @@ export function layoutBoard(snapshot: BoardSnapshot, pageId?: string | null): Bo
           rowTallest = 0;
           colIndex = 0;
         }
-        rect = { x: rowX, y: rowY, width: w, height: h };
-        rowX += w + ARTBOARD_GAP;
-        rowTallest = Math.max(rowTallest, h);
+        // Vertically center shorter system-beat cards on Storyboards so transition arrows run straight!
+        const verticalOffset =
+          isStoryboard && maxBeatHeight > h ? Math.round((maxBeatHeight - h) / 2) : 0;
+        rect = { x: rowX, y: rowY + verticalOffset, width: w, height: h };
+        rowX += w + horizGap;
+        rowTallest = Math.max(rowTallest, h + verticalOffset);
         colIndex += 1;
       }
 
@@ -237,7 +262,7 @@ export function layoutBoard(snapshot: BoardSnapshot, pageId?: string | null): Bo
           height: maxY - minY + BOARD_MARGIN * 2,
         };
 
-  return { sections: sectionLayouts, byScreenId, bounds };
+  return { isStoryboard, sections: sectionLayouts, byScreenId, bounds };
 }
 
 export function clampZoom(zoom: number): number {

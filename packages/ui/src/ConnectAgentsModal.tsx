@@ -17,9 +17,9 @@ type ModalLoadState =
   | { readonly kind: "ready"; readonly data: AgentConnectionsStatus };
 
 const STARTER_PROMPTS = [
+  "Create a storyboard in Liveboard for our main user workflow",
   "Map every route of my local app into Liveboard Pages",
   "Check open Liveboard comments on the screen I'm viewing",
-  "Capture light and dark views of my landing page into Liveboard",
 ] as const;
 
 async function copyText(text: string): Promise<boolean> {

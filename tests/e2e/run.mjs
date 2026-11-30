@@ -738,10 +738,77 @@ try {
   assert.equal(connectedBadge?.trim(), "2", "Sidebar connect pill should display 2 connected agents");
 
   assert.deepEqual(pageErrors, [], `Unexpected page errors: ${pageErrors.join("; ")}`);
-  console.log("PASS 13/13: Connect your agent modal, one-click Claude/Codex MCP install, manual view, and connected count verified");
+  console.log("PASS 13/14: Connect your agent modal, one-click Claude/Codex MCP install, manual view, and connected count verified");
+
+  // 14. Storyboards: create a pending storyboard request in sidebar -> agent streams user & behind-the-scenes beats -> step through beats
+  await page.locator("[data-add-storyboard-btn]").click();
+  await page.locator("[data-add-storyboard-title]").fill("Invite teammate");
+  await page.locator("[data-add-storyboard-prompt]").fill("Owner sends invite, email goes out, invitee joins.");
+  await page.locator("[data-add-storyboard-submit]").click();
+
+  // Pending storyboard card + Copy prompt button appear immediately, and sidebar shows Pending pill
+  await page.locator("[data-storyboard-empty]").waitFor({ state: "visible" });
+  await page.locator("[data-copy-storyboard-prompt]").waitFor({ state: "visible" });
+  const sbPageId = await page.locator("[data-storyboard-empty]").getAttribute("data-storyboard-empty");
+  assert.ok(sbPageId, "Created storyboard should expose its page ID");
+  await page.locator(`[data-storyboard-pending="${sbPageId}"]`).waitFor({ state: "visible" });
+
+  // Simulate agent picking up the pending storyboard over API/MCP: beat 1 (user), beat 2 (system), beat 3 (user)
+  await api(liveboard.url, "POST", `/api/liveboard/boards/${board.id}/screens/capture`, {
+    pageId: sbPageId,
+    sectionTitle: "Happy path",
+    title: "Owner opens team settings",
+    beat: { kind: "user" },
+    capture: { url: `${fixture.url}/settings`, viewport: { width: 1280, height: 800 } },
+  });
+  const { screen: sysCard } = await api(
+    liveboard.url,
+    "POST",
+    `/api/liveboard/boards/${board.id}/screens/system-beat`,
+    {
+      pageId: sbPageId,
+      sectionTitle: "Happy path",
+      title: "Invite email sent",
+      description: "Signed 7-day invite token emailed to teammate",
+      transitionLabel: "Clicks Send invite",
+    },
+  );
+  const { screen: beat3 } = await api(
+    liveboard.url,
+    "POST",
+    `/api/liveboard/boards/${board.id}/screens/capture`,
+    {
+      pageId: sbPageId,
+      sectionTitle: "Happy path",
+      title: "Teammate lands in workspace",
+      beat: { kind: "user", transitionLabel: "Clicks invite link" },
+      capture: {
+        url: `${fixture.url}/`,
+        viewport: { width: 1280, height: 800 },
+        cookies: [{ name: "fixture_user", value: "alex", url: fixture.url }],
+      },
+    },
+  );
+
+  // Pending badge clears automatically, system beat card + directional connectors + stepper appear live over SSE!
+  await page.locator(`[data-system-beat="${sysCard.id}"]`).waitFor({ state: "visible", timeout: 5000 });
+  await page.locator(`[data-beat-connector="${sysCard.id}"]`).waitFor({ state: "visible" });
+  await page.locator(`[data-beat-connector="${beat3.id}"]`).waitFor({ state: "visible" });
+  await page.locator("[data-storyboard-stepper]").waitFor({ state: "visible" });
+  await page.locator(`[data-storyboard-pending="${sbPageId}"]`).waitFor({ state: "hidden" });
+
+  // Step through beats with Next button & keyboard ArrowRight
+  await page.locator("[data-stepper-next]").click();
+  await page.waitForTimeout(80);
+  await page.keyboard.press("ArrowRight");
+  await page.waitForTimeout(80);
+  await page.screenshot({ path: join(shotsDir, "07-storyboard-canvas.png") });
+
+  assert.deepEqual(pageErrors, [], `Unexpected page errors: ${pageErrors.join("; ")}`);
+  console.log("PASS 14/14: Storyboards sidebar, pending request + copy prompt, behind-the-scenes beats, arrows, and stepper verified");
 
   await context.close();
-  console.log(`\nALL 13/13 E2E CHECKS PASSED. Screenshots written to ${shotsDir}`);
+  console.log(`\nALL 14/14 E2E CHECKS PASSED. Screenshots written to ${shotsDir}`);
 } finally {
   await browser.close();
   await liveboard.close();

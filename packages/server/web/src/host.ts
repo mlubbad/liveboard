@@ -10,6 +10,7 @@ import type {
   LiveboardEvent,
   LiveboardHost,
   Page,
+  PageKind,
   Screen,
   ScreenActivity,
   ScreenAnnotation,
@@ -152,7 +153,9 @@ export function createStandaloneHost(baseUrl = ""): LiveboardHost {
       input: {
         readonly title: string;
         readonly description?: string | null;
-        readonly kind?: "page" | "divider";
+        readonly kind?: PageKind;
+        readonly requestPrompt?: string | null;
+        readonly requestStatus?: "pending" | "ready" | null;
       },
     ): Promise<Page> {
       const res = await fetch(

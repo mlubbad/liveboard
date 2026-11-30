@@ -16,6 +16,7 @@ import { serveStdio } from "@modelcontextprotocol/server/stdio";
 import * as z from "zod/v4";
 import {
   isDividerPage,
+  isStoryboardPage,
   orderedSectionsForPage,
   resolveBoardPages,
   type Board,
@@ -23,16 +24,20 @@ import {
   type BoardSummary,
   type CaptureSpec,
   type Page,
+  type PageKind,
   type Screen,
   type ScreenAnnotation,
+  type StoryboardBeatMeta,
   type ThemeMode,
   type ViewerFocus,
 } from "@liveboard/core";
+import { LIVEBOARD_GUIDE_TOPICS, LIVEBOARD_GUIDES } from "./guides.ts";
 
 export const LIVEBOARD_MCP_VERSION = "0.1.0";
 
 /** Exported tool name constants — single source of truth across server, CLI, and tests. */
 export const LIVEBOARD_MCP_TOOLS = {
+  GET_GUIDE: "liveboard_get_guide",
   GET_BOARD: "liveboard_get_board",
   GET_USER_FOCUS: "liveboard_get_user_focus",
   MANAGE_PAGES: "liveboard_manage_pages",
@@ -58,7 +63,9 @@ export interface LiveboardMcpBackend {
     input: {
       readonly title: string;
       readonly description?: string | null;
-      readonly kind?: "page" | "divider";
+      readonly kind?: PageKind;
+      readonly requestPrompt?: string | null;
+      readonly requestStatus?: "pending" | "ready" | null;
     },
   ): Promise<{ readonly seq: number; readonly page: Page }>;
   renamePage(
@@ -85,6 +92,7 @@ export interface LiveboardMcpBackend {
       readonly theme?: ThemeMode;
       readonly commit?: string;
       readonly note?: string;
+      readonly beat?: StoryboardBeatMeta | null;
       readonly capture: CaptureSpec;
     },
   ): Promise<{ readonly seq: number; readonly screen: Screen }>;
@@ -103,8 +111,24 @@ export interface LiveboardMcpBackend {
       readonly stateLabel?: string;
       readonly persona?: string;
       readonly theme?: ThemeMode;
+      readonly note?: string;
+      readonly beat?: StoryboardBeatMeta | null;
       readonly scale?: number;
       readonly imageBuffer: Buffer;
+    },
+  ): Promise<{ readonly seq: number; readonly screen: Screen }>;
+  addSystemBeat(
+    boardId: string,
+    input: {
+      readonly id?: string;
+      readonly pageId?: string;
+      readonly pageTitle?: string;
+      readonly sectionId?: string;
+      readonly sectionTitle?: string;
+      readonly title: string;
+      readonly description?: string | null;
+      readonly transitionLabel?: string | null;
+      readonly branchLabel?: string | null;
     },
   ): Promise<{ readonly seq: number; readonly screen: Screen }>;
   replyAnnotation(
@@ -127,10 +151,10 @@ export interface LiveboardMcpBackend {
 }
 
 const MCP_INSTRUCTIONS = [
-  "Liveboard is a Paper-style visual board of real app screens organized into Pages and Sections.",
-  "Start with liveboard_get_board (omit boardId to inspect the active or newest board) or liveboard_get_user_focus to see what the user is looking at.",
+  "Liveboard is a Paper-style visual board of real app screens organized into Pages (static views) and Storyboards (step-by-step workflow journeys).",
+  "Call liveboard_get_guide (topic: 'overview', 'storyboard', or 'annotations') before mapping screens or building storyboards so you follow Liveboard's exact craft rules.",
+  "Start with liveboard_get_board (omit boardId to inspect the active or newest board — also check pendingStoryboards for user-requested workflows) or liveboard_get_user_focus.",
   "Every mutation updates the user's open browser live over SSE without stealing their current Page.",
-  "When checking human feedback, call liveboard_list_annotations first, then liveboard_get_annotation to receive the full thread plus a cropped annotated PNG, and reply/resolve with liveboard_respond_annotation.",
 ].join(" ");
 
 function toolError(message: string) {
@@ -216,6 +240,34 @@ export function createLiveboardMcpServer(backend: LiveboardMcpBackend): McpServe
     },
   );
 
+  // 0. liveboard_get_guide (exact Paper pattern: serve focused craft playbooks on demand)
+  server.registerTool(
+    LIVEBOARD_MCP_TOOLS.GET_GUIDE,
+    {
+      title: "Get Liveboard craft guide",
+      description:
+        "Read Liveboard's built-in playbook for agents: 'overview' (Pages vs Storyboards & focus rules), 'storyboard' (building step-by-step workflow journeys with user beats, dashed behind-the-scenes system cards, arrows, and branches), or 'annotations' (inspecting cropped bubbles and recapturing in place).",
+      inputSchema: z.object({
+        topic: z
+          .enum(LIVEBOARD_GUIDE_TOPICS)
+          .default("overview")
+          .describe("Guide topic to read ('overview', 'storyboard', or 'annotations')."),
+      }),
+      annotations: {
+        readOnlyHint: true,
+        destructiveHint: false,
+        openWorldHint: false,
+      },
+    },
+    async ({ topic }) => {
+      const text = LIVEBOARD_GUIDES[topic];
+      return {
+        content: [{ type: "text" as const, text }],
+        structuredContent: { topic, guide: text },
+      };
+    },
+  );
+
   // 1. liveboard_get_board
   server.registerTool(
     LIVEBOARD_MCP_TOOLS.GET_BOARD,
@@ -295,13 +347,20 @@ export function createLiveboardMcpServer(backend: LiveboardMcpBackend): McpServe
           }
           return {
             id: p.id,
-            kind: "page" as const,
+            kind: isStoryboardPage(p) ? ("storyboard" as const) : ("page" as const),
             title: p.title,
+            description: p.description,
+            requestPrompt: p.requestPrompt ?? null,
+            requestStatus: p.requestStatus ?? null,
             isActive: focus?.boardId === snapshot.board.id && focus.pageId === p.id,
             screenCount,
             openAnnotations,
           };
         });
+
+        const pendingStoryboards = pagesSummary.filter(
+          (p) => p.kind === "storyboard" && p.requestStatus === "pending",
+        );
 
         const sections = orderedSectionsForPage(snapshot, pageId ?? null).map((sec) => {
           const ordered = sec.screenOrder
@@ -322,6 +381,7 @@ export function createLiveboardMcpServer(backend: LiveboardMcpBackend): McpServe
               theme: sc.theme,
               width: sc.image.width,
               height: sc.image.height,
+              beat: sc.beat ?? null,
               hasCaptureSpec: sc.captureSpec !== null,
               openAnnotations: openAnnsByScreen.get(sc.id) ?? 0,
             })),
@@ -337,6 +397,7 @@ export function createLiveboardMcpServer(backend: LiveboardMcpBackend): McpServe
           seq: snapshot.seq,
           boardsCount: boards.length,
           viewerFocus: focus?.boardId === snapshot.board.id ? focus : null,
+          pendingStoryboards,
           pages: pagesSummary,
           sections,
         });
@@ -390,13 +451,22 @@ export function createLiveboardMcpServer(backend: LiveboardMcpBackend): McpServe
   server.registerTool(
     LIVEBOARD_MCP_TOOLS.MANAGE_PAGES,
     {
-      title: "Manage board pages",
+      title: "Manage pages & storyboards",
       description:
-        "Create a board if needed, or create, rename, reorder, or delete Pages (and visual dividers) inside a Liveboard without changing which page the user is viewing.",
+        "Create a board if needed; create, rename, reorder, or delete Pages, Storyboards, and dividers; or add a dashed 'Behind the scenes' system beat card to a Storyboard without changing which page the user is viewing.",
       inputSchema: z.object({
         action: z
-          .enum(["create_board", "create_page", "create_divider", "rename_page", "reorder_pages", "delete_page"])
-          .describe("Page or board action to perform."),
+          .enum([
+            "create_board",
+            "create_page",
+            "create_storyboard",
+            "create_divider",
+            "add_system_beat",
+            "rename_page",
+            "reorder_pages",
+            "delete_page",
+          ])
+          .describe("Page, storyboard, or board action to perform."),
         boardId: z
           .string()
           .optional()
@@ -404,16 +474,35 @@ export function createLiveboardMcpServer(backend: LiveboardMcpBackend): McpServe
         pageId: z
           .string()
           .optional()
-          .describe("Page ID for rename_page or delete_page."),
+          .describe("Page or Storyboard ID (for rename_page, delete_page, or add_system_beat)."),
+        pageTitle: z
+          .string()
+          .optional()
+          .describe("Target Storyboard title for add_system_beat when pageId is omitted."),
+        sectionTitle: z
+          .string()
+          .optional()
+          .describe("Section/branch title for add_system_beat (default 'Flow')."),
         title: z
           .string()
           .optional()
-          .describe("Name for create_board, create_page, rename_page, or optional label for create_divider."),
-        description: z.string().optional().describe("Optional short description."),
+          .describe("Title for board, page, storyboard, system beat, or optional divider label."),
+        description: z
+          .string()
+          .optional()
+          .describe("Short description (or detail line shown inside a behind-the-scenes system beat card)."),
+        transitionLabel: z
+          .string()
+          .optional()
+          .describe("For add_system_beat: short action label on the arrow leading into this beat (e.g. 'Clicks Send')."),
+        branchLabel: z
+          .string()
+          .optional()
+          .describe("Optional short branch tag for add_system_beat."),
         order: z
           .array(z.string())
           .optional()
-          .describe("Complete ordered list of all active page and divider IDs for reorder_pages."),
+          .describe("Complete ordered list of all active page, storyboard, and divider IDs for reorder_pages."),
       }),
       annotations: {
         readOnlyHint: false,
@@ -421,7 +510,18 @@ export function createLiveboardMcpServer(backend: LiveboardMcpBackend): McpServe
         openWorldHint: false,
       },
     },
-    async ({ action, boardId, pageId, title, description, order }) => {
+    async ({
+      action,
+      boardId,
+      pageId,
+      pageTitle,
+      sectionTitle,
+      title,
+      description,
+      transitionLabel,
+      branchLabel,
+      order,
+    }) => {
       try {
         if (action === "create_board") {
           if (!title?.trim()) return toolError("Field 'title' is required for create_board.");
@@ -444,13 +544,47 @@ export function createLiveboardMcpServer(backend: LiveboardMcpBackend): McpServe
           return toolError("No board exists yet. Call liveboard_manage_pages with action: 'create_board' first.");
         }
 
-        if (action === "create_page" || action === "create_divider") {
+        if (action === "create_page" || action === "create_storyboard" || action === "create_divider") {
+          const kind: PageKind =
+            action === "create_divider"
+              ? "divider"
+              : action === "create_storyboard"
+                ? "storyboard"
+                : "page";
           const res = await backend.createPage(targetBoardId, {
-            kind: action === "create_divider" ? "divider" : "page",
-            title: title?.trim() ?? (action === "create_divider" ? "" : "Untitled page"),
+            kind,
+            title:
+              title?.trim() ??
+              (kind === "divider"
+                ? ""
+                : kind === "storyboard"
+                  ? "Untitled storyboard"
+                  : "Untitled page"),
             description: description ?? null,
           });
           return jsonResult({ board: { id: targetBoardId }, seq: res.seq, page: res.page });
+        }
+
+        if (action === "add_system_beat") {
+          if (!title?.trim()) return toolError("Field 'title' is required for add_system_beat.");
+          const res = await backend.addSystemBeat(targetBoardId, {
+            pageId,
+            pageTitle,
+            sectionTitle,
+            title: title.trim(),
+            description: description ?? null,
+            transitionLabel: transitionLabel ?? null,
+            branchLabel: branchLabel ?? null,
+          });
+          return jsonResult({
+            board: { id: targetBoardId },
+            seq: res.seq,
+            screen: {
+              id: res.screen.id,
+              title: res.screen.title,
+              beat: res.screen.beat,
+            },
+          });
         }
 
         if (action === "reorder_pages") {
@@ -499,6 +633,14 @@ export function createLiveboardMcpServer(backend: LiveboardMcpBackend): McpServe
         height: z.number().int().min(200).max(3840).optional().describe("Viewport height in CSS pixels (default 900)."),
         fullPage: z.boolean().optional().describe("Capture full scrollable height instead of viewport."),
         steps: z.array(CaptureStepSchema).optional().describe("Optional Playwright interaction steps before screenshot."),
+        transitionLabel: z
+          .string()
+          .optional()
+          .describe("On Storyboards: short verb label shown on the arrow leading into this beat (e.g. 'Clicks Invite')."),
+        branchLabel: z
+          .string()
+          .optional()
+          .describe("On Storyboards: optional short branch label (e.g. 'Card declined')."),
       }),
       annotations: {
         readOnlyHint: false,
@@ -543,6 +685,14 @@ export function createLiveboardMcpServer(backend: LiveboardMcpBackend): McpServe
           stateLabel: args.stateLabel,
           persona: args.persona,
           theme: args.theme,
+          beat:
+            args.transitionLabel || args.branchLabel
+              ? {
+                  kind: "user",
+                  transitionLabel: args.transitionLabel ?? null,
+                  branchLabel: args.branchLabel ?? null,
+                }
+              : undefined,
           capture: {
             url: args.url,
             viewport: { width: args.width ?? 1440, height: args.height ?? 900 },
@@ -589,6 +739,14 @@ export function createLiveboardMcpServer(backend: LiveboardMcpBackend): McpServe
         sectionTitle: z.string().optional().describe("Target Section title."),
         stateLabel: z.string().optional().describe("Short state pill (e.g. 'iOS · Dark')."),
         scale: z.number().positive().max(4).optional().describe("Pixel density scale (e.g. 2 for Retina; default 2)."),
+        transitionLabel: z
+          .string()
+          .optional()
+          .describe("On Storyboards: short action label shown on the arrow leading into this beat."),
+        branchLabel: z
+          .string()
+          .optional()
+          .describe("On Storyboards: optional branch tag."),
       }),
       annotations: {
         readOnlyHint: false,
@@ -616,6 +774,14 @@ export function createLiveboardMcpServer(backend: LiveboardMcpBackend): McpServe
           sectionTitle: args.sectionTitle,
           title: args.title,
           stateLabel: args.stateLabel,
+          beat:
+            args.transitionLabel || args.branchLabel
+              ? {
+                  kind: "user",
+                  transitionLabel: args.transitionLabel ?? null,
+                  branchLabel: args.branchLabel ?? null,
+                }
+              : undefined,
           scale: args.scale ?? 2,
           imageBuffer,
         });
@@ -998,6 +1164,8 @@ export function createHttpMcpBackend(baseUrl: string): LiveboardMcpBackend {
         imageBuffer: undefined,
         imageBase64: input.imageBuffer.toString("base64"),
       }),
+    addSystemBeat: (boardId, input) =>
+      reqJson("POST", `/api/liveboard/boards/${encodeURIComponent(boardId)}/screens/system-beat`, input),
     replyAnnotation: (annotationId, input) =>
       reqJson("POST", `/api/liveboard/annotations/${encodeURIComponent(annotationId)}/replies`, input),
     updateAnnotation: (annotationId, patch) =>

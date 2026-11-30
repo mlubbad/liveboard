@@ -26,11 +26,13 @@ import {
   type LogRecordPayload,
   type MarkupElement,
   type Page,
+  type PageKind,
   type Point,
   type Screen,
   type ScreenAnnotation,
   type ScreenImage,
   type Section,
+  type StoryboardBeatMeta,
   type ThemeMode,
 } from "./types.ts";
 
@@ -73,9 +75,11 @@ export interface CreateBoardInput {
 export interface CreatePageInput {
   readonly id?: string;
   readonly boardId: string;
-  readonly kind?: "page" | "divider";
+  readonly kind?: PageKind;
   readonly title: string;
   readonly description?: string | null;
+  readonly requestPrompt?: string | null;
+  readonly requestStatus?: "pending" | "ready" | null;
 }
 
 export interface CreateSectionInput {
@@ -100,6 +104,7 @@ export interface UpsertScreenInput {
   readonly theme?: ThemeMode | null;
   readonly commit?: string | null;
   readonly note?: string | null;
+  readonly beat?: StoryboardBeatMeta | null;
   readonly position?: Point | null;
   readonly image: ScreenImage;
   readonly captureSpec?: CaptureSpec | null;
@@ -392,8 +397,15 @@ export class LiveboardStore {
       id,
       boardId: board.id,
       kind: input.kind ?? "page",
-      title: input.kind === "divider" ? input.title.trim() : input.title.trim() || "Untitled page",
+      title:
+        input.kind === "divider"
+          ? input.title.trim()
+          : input.title.trim() || (input.kind === "storyboard" ? "Untitled storyboard" : "Untitled page"),
       description: input.description ?? null,
+      requestPrompt: input.requestPrompt ?? null,
+      requestStatus:
+        input.requestStatus ??
+        (input.kind === "storyboard" && input.requestPrompt?.trim() ? "pending" : null),
       sectionOrder: [],
       createdAt: now,
       updatedAt: now,
@@ -418,6 +430,8 @@ export class LiveboardStore {
     patch: {
       readonly title?: string;
       readonly description?: string | null;
+      readonly requestPrompt?: string | null;
+      readonly requestStatus?: "pending" | "ready" | null;
       readonly sectionOrder?: readonly string[];
     },
   ): Page {
@@ -430,6 +444,10 @@ export class LiveboardStore {
       ...current,
       title: patch.title !== undefined ? patch.title.trim() || current.title : current.title,
       description: patch.description !== undefined ? patch.description : current.description,
+      requestPrompt:
+        patch.requestPrompt !== undefined ? patch.requestPrompt : current.requestPrompt ?? null,
+      requestStatus:
+        patch.requestStatus !== undefined ? patch.requestStatus : current.requestStatus ?? null,
       sectionOrder:
         patch.sectionOrder !== undefined ? [...patch.sectionOrder] : current.sectionOrder,
       updatedAt: now,
@@ -611,6 +629,36 @@ export class LiveboardStore {
     return section;
   }
 
+  findOrCreateSectionByTitle(
+    boardId: string,
+    title: string,
+    pageOpts?: { readonly pageId?: string | null; readonly pageTitle?: string | null },
+  ): Section {
+    const clean = title.trim();
+    const lower = clean.toLowerCase();
+    let targetPageId: string | null = null;
+    if (pageOpts?.pageId) {
+      targetPageId = pageOpts.pageId;
+    } else if (pageOpts?.pageTitle && pageOpts.pageTitle.trim() !== "") {
+      targetPageId = this.findOrCreatePageByTitle(boardId, pageOpts.pageTitle).id;
+    }
+    for (const sec of this.sections.values()) {
+      if (
+        sec.boardId === boardId &&
+        sec.deletedAt === null &&
+        sec.title.toLowerCase() === lower &&
+        (targetPageId === null || sec.pageId === targetPageId)
+      ) {
+        return sec;
+      }
+    }
+    return this.createSection({
+      boardId,
+      pageId: targetPageId,
+      title: clean || "Screens",
+    });
+  }
+
   ensureDefaultSection(
     boardId: string,
     title = "Screens",
@@ -667,6 +715,7 @@ export class LiveboardStore {
       theme: input.theme ?? null,
       commit: input.commit ?? null,
       note: input.note ?? null,
+      beat: input.beat ?? existing?.beat ?? null,
       position: input.position ?? null,
       image: input.image,
       captureSpec: input.captureSpec ?? null,
@@ -702,6 +751,21 @@ export class LiveboardStore {
           updatedAt: now,
         },
       });
+    }
+
+    // Automatically mark a pending UI-requested Storyboard as "ready" once its first beat lands.
+    if (section.pageId) {
+      const parentPage = this.pages.get(section.pageId);
+      if (parentPage && parentPage.deletedAt === null && parentPage.requestStatus === "pending") {
+        this.append({
+          kind: "page",
+          record: {
+            ...parentPage,
+            requestStatus: "ready",
+            updatedAt: now,
+          },
+        });
+      }
     }
 
     this.append({

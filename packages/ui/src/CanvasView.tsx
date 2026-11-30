@@ -33,6 +33,7 @@ type CanvasGesture =
 
 const ArtboardCard = memo(function ArtboardCard({
   item,
+  beatNumber,
   assetUrl,
   annotations,
   activity,
@@ -46,6 +47,7 @@ const ArtboardCard = memo(function ArtboardCard({
   onOpenExternal,
 }: {
   item: ScreenLayout;
+  beatNumber?: number | null;
   assetUrl: string;
   annotations: readonly ScreenAnnotation[];
   activity: ScreenActivity | null;
@@ -59,8 +61,58 @@ const ArtboardCard = memo(function ArtboardCard({
   onOpenExternal?: (url: string) => void;
 }) {
   const { screen, rect } = item;
-  const metaBadge = screen.stateLabel ?? screen.persona;
+  const metaBadge = screen.beat?.branchLabel ?? screen.stateLabel ?? screen.persona;
   const compact = rect.width < 520;
+  const isSystemBeat = screen.beat?.kind === "system" && !screen.image.hash;
+  const stepLabel =
+    typeof beatNumber === "number" ? String(beatNumber).padStart(2, "0") : null;
+
+  if (isSystemBeat) {
+    return (
+      <div
+        className={`lb-artboard lb-system-beat ${selected ? "lb-artboard-selected" : ""}`}
+        data-artboard={screen.id}
+        data-system-beat={screen.id}
+        data-section-id={screen.sectionId}
+        style={{
+          left: rect.x,
+          top: rect.y,
+          width: rect.width,
+          height: rect.height,
+        }}
+        onClick={(e) => {
+          e.stopPropagation();
+          onSelect(screen.id);
+        }}
+      >
+        <div className="lb-system-beat-card" data-artboard-frame={screen.id}>
+          <div className="lb-system-beat-head">
+            {stepLabel && (
+              <span className="lb-beat-num" data-beat-index={beatNumber}>
+                {stepLabel}
+              </span>
+            )}
+            <span className="lb-system-beat-kicker">Behind the scenes</span>
+            {screen.beat?.branchLabel && (
+              <span className="lb-artboard-pill">{screen.beat.branchLabel}</span>
+            )}
+          </div>
+          <div className="lb-system-beat-title">{screen.title}</div>
+          {screen.note && <p className="lb-system-beat-body">{screen.note}</p>}
+        </div>
+
+        <AnnotationOverlay
+          screen={screen}
+          annotations={annotations}
+          activeTool={activeTool}
+          drawColor={drawColor}
+          showResolved={showResolved}
+          host={host}
+          scaledForCanvas
+        />
+      </div>
+    );
+  }
 
   return (
     <div
@@ -76,6 +128,11 @@ const ArtboardCard = memo(function ArtboardCard({
     >
       <div className="lb-artboard-head" data-artboard-head={screen.id}>
         <div className="lb-artboard-titles">
+          {stepLabel && (
+            <span className="lb-beat-num" data-beat-index={beatNumber}>
+              {stepLabel}
+            </span>
+          )}
           <span className="lb-artboard-title">{screen.title}</span>
           {activity && (
             <span className="lb-working-pill" data-screen-working={screen.id}>
@@ -181,10 +238,19 @@ const ArtboardCard = memo(function ArtboardCard({
 
 const SectionHeading = memo(function SectionHeading({
   sectionLayout,
+  isStoryboard,
 }: {
   sectionLayout: SectionLayout;
+  isStoryboard: boolean;
 }) {
   const { section, headerRect, screens } = sectionLayout;
+  const noun = isStoryboard
+    ? screens.length === 1
+      ? "beat"
+      : "beats"
+    : screens.length === 1
+      ? "screen"
+      : "screens";
   return (
     <div
       className="lb-section-header"
@@ -200,7 +266,7 @@ const SectionHeading = memo(function SectionHeading({
     >
       <h2 className="lb-section-title">{section.title}</h2>
       <span className="lb-section-count">
-        {screens.length} {screens.length === 1 ? "screen" : "screens"}
+        {screens.length} {noun}
       </span>
       {section.description && <span className="lb-section-desc">{section.description}</span>}
     </div>
@@ -213,6 +279,7 @@ export interface CanvasHandle {
   zoomOut(): void;
   zoomTo100(): void;
   jumpToSection(sectionId: string): void;
+  jumpToScreen(screenId: string): void;
   getCamera(): Camera;
   setCameraImmediate(camera: Camera): void;
 }
@@ -257,6 +324,7 @@ export const CanvasView = memo(function CanvasView({
   const gestureRef = useRef<CanvasGesture>({ kind: "idle" });
   const spaceHeldRef = useRef(false);
   const hasFittedRef = useRef(false);
+  const hadScreensRef = useRef(layout.byScreenId.size > 0);
 
   if (!controllerRef.current) {
     controllerRef.current = new CameraController(initialCamera ?? { x: 0, y: 0, zoom: 0.4 });
@@ -298,13 +366,21 @@ export const CanvasView = memo(function CanvasView({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Re-bind zoomReadoutRef if parent mounts it after effect.
+  // Re-bind zoomReadoutRef if parent mounts it after effect, and auto-fit once when an empty page/storyboard gets its first beats.
   useEffect(() => {
-    controllerRef.current?.bind({
+    const ctrl = controllerRef.current;
+    if (!ctrl) return;
+    ctrl.bind({
       world: worldRef.current,
       zoomReadout: zoomReadoutRef.current,
     });
-  }, [zoomReadoutRef, layout]);
+    const hasScreensNow = layout.byScreenId.size > 0;
+    if (!hadScreensRef.current && hasScreensNow) {
+      hadScreensRef.current = true;
+      ctrl.setImmediate(computeFit());
+      ctrl.applyNow();
+    }
+  }, [computeFit, zoomReadoutRef, layout]);
 
   // Expose imperative controls to the top toolbar (zero React state on pan/zoom).
   useEffect(() => {
@@ -329,6 +405,12 @@ export const CanvasView = memo(function CanvasView({
         const found = layout.sections.find((s) => s.section.id === sectionId);
         if (!found) return;
         const target = fitCamera(found.bounds, viewportSize(), 80);
+        ctrl.glideTo(target, reducedMotion());
+      },
+      jumpToScreen(screenId: string) {
+        const found = layout.byScreenId.get(screenId);
+        if (!found) return;
+        const target = fitCamera(found.rect, viewportSize(), 96);
         ctrl.glideTo(target, reducedMotion());
       },
       getCamera() {
@@ -483,14 +565,70 @@ export const CanvasView = memo(function CanvasView({
     >
       <div ref={worldRef} className="lb-world" data-liveboard-world="">
         {layout.sections.map((sectionLayout) => (
-          <SectionHeading key={sectionLayout.section.id} sectionLayout={sectionLayout} />
+          <SectionHeading
+            key={sectionLayout.section.id}
+            sectionLayout={sectionLayout}
+            isStoryboard={layout.isStoryboard}
+          />
         ))}
+        {layout.isStoryboard &&
+          layout.sections.flatMap((sectionLayout) =>
+            sectionLayout.screens.slice(1).map((nextItem, idx) => {
+              const prevItem = sectionLayout.screens[idx]!;
+              const gapWidth = nextItem.rect.x - (prevItem.rect.x + prevItem.rect.width);
+              if (gapWidth <= 12) return null;
+              const midY = Math.round(
+                (prevItem.rect.y + prevItem.rect.height / 2 + nextItem.rect.y + nextItem.rect.height / 2) / 2,
+              );
+              const leftX = prevItem.rect.x + prevItem.rect.width;
+              const label = nextItem.screen.beat?.transitionLabel ?? null;
+              return (
+                <div
+                  key={`conn-${prevItem.screen.id}-${nextItem.screen.id}`}
+                  className="lb-beat-connector"
+                  data-beat-connector={nextItem.screen.id}
+                  style={{
+                    left: leftX,
+                    top: midY,
+                    width: gapWidth,
+                  }}
+                >
+                  {label && <span className="lb-beat-connector-label">{label}</span>}
+                  <svg
+                    className="lb-beat-connector-svg"
+                    viewBox="0 0 120 24"
+                    preserveAspectRatio="none"
+                    aria-hidden="true"
+                  >
+                    <line
+                      x1="10"
+                      y1="12"
+                      x2="104"
+                      y2="12"
+                      stroke="currentColor"
+                      strokeWidth="2.4"
+                      strokeLinecap="round"
+                    />
+                    <polyline
+                      points="96,5 106,12 96,19"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="2.4"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    />
+                  </svg>
+                </div>
+              );
+            }),
+          )}
         {layout.sections.flatMap((sectionLayout) =>
-          sectionLayout.screens.map((item) => (
+          sectionLayout.screens.map((item, idx) => (
             <ArtboardCard
               key={item.screen.id}
               item={item}
-              assetUrl={host.assetUrl(item.screen.image.hash)}
+              beatNumber={layout.isStoryboard ? idx + 1 : null}
+              assetUrl={item.screen.image.hash ? host.assetUrl(item.screen.image.hash) : ""}
               annotations={annotationsByScreen.get(item.screen.id) ?? EMPTY_ANNOTATIONS}
               activity={activityByScreen.get(item.screen.id) ?? null}
               activeTool={activeTool}

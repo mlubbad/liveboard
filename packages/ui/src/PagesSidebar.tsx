@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import {
   Check,
   FileText,
+  Film,
   Map as MapIcon,
   MessageCircle,
   PanelLeftClose,
@@ -12,6 +13,7 @@ import {
 } from "lucide-react";
 import {
   isDividerPage,
+  isStoryboardPage,
   type AgentHarnessId,
   type BoardSummary,
   type Page,
@@ -31,6 +33,16 @@ type AddPageState =
   | { readonly kind: "idle" }
   | { readonly kind: "editing"; readonly title: string; readonly submitting: boolean };
 
+/** Explicit inline storyboard-request form state. */
+type AddStoryboardState =
+  | { readonly kind: "idle" }
+  | {
+      readonly kind: "editing";
+      readonly title: string;
+      readonly prompt: string;
+      readonly submitting: boolean;
+    };
+
 const CONNECT_PILL_AGENTS: readonly AgentHarnessId[] = ["claude", "codex", "pi", "opencode"];
 
 export function PagesSidebar({
@@ -44,6 +56,7 @@ export function PagesSidebar({
   onSelectPage,
   onJumpToSection,
   onCreatePage,
+  onCreateStoryboard,
   onOpenConnectAgents,
   connectedAgents = [],
   onCollapse,
@@ -58,18 +71,29 @@ export function PagesSidebar({
   onSelectPage: (pageId: string) => void;
   onJumpToSection: (sectionId: string) => void;
   onCreatePage?: (title: string) => Promise<void>;
+  onCreateStoryboard?: (title: string, requestPrompt: string | null) => Promise<void>;
   onOpenConnectAgents?: () => void;
   connectedAgents?: readonly AgentHarnessId[];
   onCollapse: () => void;
 }) {
   const [addState, setAddState] = useState<AddPageState>({ kind: "idle" });
+  const [addStoryboardState, setAddStoryboardState] = useState<AddStoryboardState>({
+    kind: "idle",
+  });
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const storyboardInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     if (addState.kind === "editing") {
       inputRef.current?.focus();
     }
   }, [addState.kind]);
+
+  useEffect(() => {
+    if (addStoryboardState.kind === "editing") {
+      storyboardInputRef.current?.focus();
+    }
+  }, [addStoryboardState.kind]);
 
   const submitNewPage = async () => {
     if (addState.kind !== "editing" || addState.submitting || !onCreatePage) return;
@@ -86,6 +110,32 @@ export function PagesSidebar({
       setAddState({ kind: "editing", title: trimmed, submitting: false });
     }
   };
+
+  const submitNewStoryboard = async () => {
+    if (
+      addStoryboardState.kind !== "editing" ||
+      addStoryboardState.submitting ||
+      !onCreateStoryboard
+    ) {
+      return;
+    }
+    const title = addStoryboardState.title.trim();
+    const prompt = addStoryboardState.prompt.trim();
+    if (!title) {
+      setAddStoryboardState({ kind: "idle" });
+      return;
+    }
+    setAddStoryboardState({ kind: "editing", title, prompt, submitting: true });
+    try {
+      await onCreateStoryboard(title, prompt || null);
+      setAddStoryboardState({ kind: "idle" });
+    } catch {
+      setAddStoryboardState({ kind: "editing", title, prompt, submitting: false });
+    }
+  };
+
+  const pageEntries = entries.filter((e) => !isStoryboardPage(e.page));
+  const storyboardEntries = entries.filter((e) => isStoryboardPage(e.page));
 
   return (
     <aside
@@ -176,8 +226,8 @@ export function PagesSidebar({
         </form>
       )}
 
-      <nav className="lb-sidebar-list" aria-label="Pages">
-        {entries.map((entry) => {
+      <nav className="lb-sidebar-list" aria-label="Pages and Storyboards">
+        {pageEntries.map((entry) => {
           if (isDividerPage(entry.page)) {
             return (
               <div
@@ -220,6 +270,174 @@ export function PagesSidebar({
                     </span>
                   )}
                   <span className="lb-sidebar-count">{entry.screenCount}</span>
+                  {isActive && (
+                    <Check size={13} className="lb-sidebar-check" aria-hidden="true" />
+                  )}
+                </span>
+              </button>
+
+              {isActive && entry.sections.length > 1 && (
+                <div className="lb-sidebar-subsections">
+                  {entry.sections.map((sec) => (
+                    <button
+                      key={sec.id}
+                      type="button"
+                      className="lb-sidebar-sub-row"
+                      data-sidebar-section={sec.id}
+                      onClick={() => onJumpToSection(sec.id)}
+                    >
+                      <span className="lb-sidebar-sub-dot" aria-hidden="true" />
+                      <span className="lb-sidebar-sub-title">{sec.title}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          );
+        })}
+
+        {/* Storyboards section right below Pages */}
+        <div className="lb-sidebar-section-bar lb-sidebar-storyboards-bar">
+          <span className="lb-sidebar-section-label">Storyboards</span>
+          {canCreatePage && onCreateStoryboard && (
+            <button
+              type="button"
+              className="lb-icon-btn lb-sidebar-add-btn"
+              data-add-storyboard-btn=""
+              aria-label="New storyboard"
+              title="New storyboard"
+              onClick={() =>
+                setAddStoryboardState({
+                  kind: "editing",
+                  title: "",
+                  prompt: "",
+                  submitting: false,
+                })
+              }
+            >
+              <Plus size={14} />
+            </button>
+          )}
+        </div>
+
+        {addStoryboardState.kind === "editing" && (
+          <form
+            className="lb-sidebar-sb-form"
+            data-add-storyboard-form=""
+            onSubmit={(e) => {
+              e.preventDefault();
+              void submitNewStoryboard();
+            }}
+          >
+            <input
+              ref={storyboardInputRef}
+              type="text"
+              className="lb-sidebar-add-input"
+              data-add-storyboard-title=""
+              placeholder="Workflow name (e.g. Invite teammate)"
+              value={addStoryboardState.title}
+              disabled={addStoryboardState.submitting}
+              onChange={(e) =>
+                setAddStoryboardState({
+                  ...addStoryboardState,
+                  title: e.target.value,
+                })
+              }
+              onKeyDown={(e) => {
+                if (e.key === "Escape") {
+                  e.preventDefault();
+                  setAddStoryboardState({ kind: "idle" });
+                }
+              }}
+            />
+            <textarea
+              className="lb-sidebar-sb-textarea"
+              data-add-storyboard-prompt=""
+              rows={3}
+              placeholder="Describe the flow for your agent to capture (optional)…"
+              value={addStoryboardState.prompt}
+              disabled={addStoryboardState.submitting}
+              onChange={(e) =>
+                setAddStoryboardState({
+                  ...addStoryboardState,
+                  prompt: e.target.value,
+                })
+              }
+              onKeyDown={(e) => {
+                if (e.key === "Escape") {
+                  e.preventDefault();
+                  setAddStoryboardState({ kind: "idle" });
+                } else if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
+                  e.preventDefault();
+                  void submitNewStoryboard();
+                }
+              }}
+            />
+            <div className="lb-sidebar-sb-actions">
+              <button
+                type="button"
+                className="lb-chip-btn"
+                onClick={() => setAddStoryboardState({ kind: "idle" })}
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                className="lb-chip-btn lb-btn-primary"
+                data-add-storyboard-submit=""
+                disabled={addStoryboardState.submitting || !addStoryboardState.title.trim()}
+              >
+                {addStoryboardState.submitting ? "Creating…" : "Create"}
+              </button>
+            </div>
+          </form>
+        )}
+
+        {storyboardEntries.length === 0 && addStoryboardState.kind === "idle" && (
+          <div className="lb-sidebar-sb-empty">
+            Step-by-step workflow flows appear here.
+          </div>
+        )}
+
+        {storyboardEntries.map((entry) => {
+          const isActive = entry.page.id === activePageId;
+          const isPending = entry.page.requestStatus === "pending" && entry.screenCount === 0;
+          return (
+            <div key={entry.page.id} className="lb-sidebar-page-group">
+              <button
+                type="button"
+                className={`lb-sidebar-page-row ${isActive ? "lb-sidebar-page-row-active" : ""}`}
+                data-page-item={entry.page.id}
+                data-storyboard-item={entry.page.id}
+                aria-current={isActive ? "page" : undefined}
+                onClick={() => onSelectPage(entry.page.id)}
+              >
+                <span className="lb-sidebar-page-icon" aria-hidden="true">
+                  <Film size={14} />
+                </span>
+                <span className="lb-sidebar-page-title">{entry.page.title}</span>
+                <span className="lb-sidebar-page-meta">
+                  {isPending ? (
+                    <span
+                      className="lb-sidebar-pending-pill"
+                      data-storyboard-pending={entry.page.id}
+                    >
+                      Pending
+                    </span>
+                  ) : (
+                    <>
+                      {entry.openAnnotationCount > 0 && (
+                        <span
+                          className="lb-sidebar-anno-pill"
+                          title={`${entry.openAnnotationCount} open ${entry.openAnnotationCount === 1 ? "comment" : "comments"}`}
+                        >
+                          <MessageCircle size={10} />
+                          <span>{entry.openAnnotationCount}</span>
+                        </span>
+                      )}
+                      <span className="lb-sidebar-count">{entry.screenCount}</span>
+                    </>
+                  )}
                   {isActive && (
                     <Check size={13} className="lb-sidebar-check" aria-hidden="true" />
                   )}

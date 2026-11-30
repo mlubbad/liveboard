@@ -9,6 +9,7 @@ import type {
   LiveboardEvent,
   MarkupElement,
   Page,
+  PageKind,
   Point,
   Screen,
   ScreenActivity,
@@ -51,16 +52,20 @@ export interface LiveboardHost {
     status: "open" | "resolved",
   ): Promise<ScreenAnnotation>;
   deleteAnnotation?(annotationId: string): Promise<ScreenAnnotation>;
-  /** Create or rename Pages inside a board (optional — enables the + button in the Pages sidebar). */
+  /** Create or rename Pages & Storyboards inside a board (enables the + buttons in the sidebar). */
   createPage?(
     boardId: string,
     input: {
       readonly title: string;
       readonly description?: string | null;
-      readonly kind?: "page" | "divider";
+      readonly kind?: PageKind;
+      readonly requestPrompt?: string | null;
+      readonly requestStatus?: "pending" | "ready" | null;
     },
   ): Promise<Page>;
   renamePage?(pageId: string, title: string): Promise<Page>;
+  /** Optional push/wake hook (injected by Plannotator Inbox) when the user requests a new storyboard from the UI. */
+  dispatchStoryboardRequest?(page: Page): Promise<boolean>;
   /** Report what Page/Screen/Bubble the human is currently viewing (best-effort, non-blocking). */
   reportFocus?(focus: Omit<ViewerFocus, "updatedAt">): void;
   /** Subscribe to live server-owned working indicators (e.g. screen capture/refresh in progress). */

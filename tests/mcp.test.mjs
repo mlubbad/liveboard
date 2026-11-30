@@ -59,7 +59,18 @@ try {
     "Tools must register in exact deterministic order",
   );
 
-  // Create board, two pages, a divider, and reorder them
+  // Call liveboard_get_guide for built-in craft playbooks (overview, storyboard, annotations)
+  const guideRes = await modernClient.callTool({
+    name: LIVEBOARD_MCP_TOOLS.GET_GUIDE,
+    arguments: { topic: "storyboard" },
+  });
+  assert.equal(guideRes.isError, undefined);
+  assert.ok(
+    guideRes.structuredContent.guide.includes("add_system_beat"),
+    "Storyboard guide must teach agents about system beats and transitions",
+  );
+
+  // Create board, two pages, a divider, a storyboard, and a behind-the-scenes system beat
   const createdBoard = await modernClient.callTool({
     name: LIVEBOARD_MCP_TOOLS.MANAGE_PAGES,
     arguments: { action: "create_board", title: "MCP Test App" },
@@ -85,12 +96,33 @@ try {
       arguments: { action: "create_page", boardId, title: "2 Inside" },
     })
   ).structuredContent.page;
+  const sb1 = (
+    await modernClient.callTool({
+      name: LIVEBOARD_MCP_TOOLS.MANAGE_PAGES,
+      arguments: { action: "create_storyboard", boardId, title: "Invite flow" },
+    })
+  ).structuredContent.page;
+  assert.equal(sb1.kind, "storyboard");
+
+  const sysBeat = await modernClient.callTool({
+    name: LIVEBOARD_MCP_TOOLS.MANAGE_PAGES,
+    arguments: {
+      action: "add_system_beat",
+      boardId,
+      pageId: sb1.id,
+      title: "Invite email sent",
+      description: "Signed 7-day token created",
+      transitionLabel: "Clicks Send",
+    },
+  });
+  assert.equal(sysBeat.isError, undefined);
+  assert.equal(sysBeat.structuredContent.screen.beat.kind, "system");
 
   const reordered = await modernClient.callTool({
     name: LIVEBOARD_MCP_TOOLS.MANAGE_PAGES,
-    arguments: { action: "reorder_pages", boardId, order: [pg2.id, div.id, pg1.id] },
+    arguments: { action: "reorder_pages", boardId, order: [pg2.id, div.id, pg1.id, sb1.id] },
   });
-  assert.deepEqual(reordered.structuredContent.pageOrder, [pg2.id, div.id, pg1.id]);
+  assert.deepEqual(reordered.structuredContent.pageOrder, [pg2.id, div.id, pg1.id, sb1.id]);
 
   // Capture a live screen onto pg1
   const capRes = await modernClient.callTool({

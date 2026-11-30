@@ -1,0 +1,58 @@
+// Built-in Liveboard MCP guides served on demand via `liveboard_get_guide`.
+// Mirrors Paper's `get_guide` pattern: keeps tool descriptions compact while giving any connected
+// agent the exact craft playbook for Pages, Storyboards, and visual annotation review.
+
+export const LIVEBOARD_GUIDE_TOPICS = ["overview", "storyboard", "annotations"] as const;
+export type LiveboardGuideTopic = (typeof LIVEBOARD_GUIDE_TOPICS)[number];
+
+export const LIVEBOARD_GUIDES: Readonly<Record<LiveboardGuideTopic, string>> = {
+  overview: `# Liveboard — Agent Guide
+
+Liveboard is a local, Paper-style infinite canvas of your **real running app**, organized into **Pages** (static screens & states) and **Storyboards** (step-by-step product workflows).
+
+## Core rules
+1. **Start by checking state:** Call \`liveboard_get_board\` (omit \`boardId\` to inspect the board the user is viewing) and \`liveboard_get_user_focus\` to see which Page, Storyboard, or Screen they are currently looking at.
+2. **Check for pending requests:** \`liveboard_get_board\` includes \`pendingStoryboards\` — workflows the human clicked **+ New storyboard** to request right from the UI. Pick those up when asked!
+3. **Never steal focus:** Every capture, upload, or reply streams live to the open browser over SSE without switching the human's active Page.
+4. **Separate Pages vs Storyboards cleanly:**
+   - Use **Pages** (\`action: "create_page"\`) for inventory maps: marketing pages, logged-in screens, mobile layouts, dark vs light comparisons.
+   - Use **Storyboards** (\`action: "create_storyboard"\`) for end-to-end user journeys: onboarding, inviting a teammate, checkout with declined card, permission flows.
+   - Call \`liveboard_get_guide("storyboard")\` before building a storyboard, and \`liveboard_get_guide("annotations")\` before reviewing human comment bubbles.
+5. **Refresh in place:** After editing app code, call \`liveboard_capture_screen({ recaptureScreenId })\` instead of creating duplicate screens — this pulses a live "Refreshing…" indicator on the user's canvas and preserves every comment bubble.`,
+
+  storyboard: `# Liveboard — Building Great Storyboards
+
+A Storyboard shows the **full end-to-end lifecycle of one user workflow** on Liveboard's canvas: where the user starts, what they see and enter, what happens automatically behind the scenes, any key branches, and where things end up.
+
+## 1. Create or pick up the Storyboard
+- Check \`liveboard_get_board\` for \`pendingStoryboards\` first if the user requested one from the sidebar.
+- Otherwise create one with:
+  \`liveboard_manage_pages({ action: "create_storyboard", title: "Invite teammate", description: "Owner sends invite -> email -> invitee joins" })\`
+
+## 2. Break the journey into 3–7 crisp beats
+- **User-facing beats (\`beat.kind: "user"\`):** Capture the real running app at each meaningful moment with \`liveboard_capture_screen\`, passing \`pageId\`, \`sectionTitle\` (e.g. \`"Happy path"\`), and:
+  \`beat: { kind: "user", transitionLabel: "Clicks Send invite" }\`
+  - Keep \`transitionLabel\` terse (2–5 words, plain verbs — shown directly on the arrow leading into that beat).
+  - Omit \`transitionLabel\` on the very first beat.
+  - Use Playwright \`steps\` (\`click\`, \`fill\`, \`wait\`) and cookies/themes so each beat shows the real interactive state (filled form, open modal, logged-in invitee, success toast).
+- **Behind-the-scenes beats (\`beat.kind: "system"\`):** Whenever important automated work happens between screens (sending an email, creating a token, running a webhook, background job), add a distinct dashed system beat card via:
+  \`liveboard_manage_pages({ action: "add_system_beat", pageId, sectionTitle: "Happy path", title: "Invite email sent", description: "Signed 7-day token stored & emailed", transitionLabel: "Clicks Send" })\`
+  Never fake a screenshot for automated backend work — system beat cards make human actions vs system work visually unmistakable.
+- **Branches:** Put alternate paths (e.g. \`"Branch · Expired link"\`, \`"Branch · Card declined"\`) in a second \`sectionTitle\` on the same Storyboard so each path reads cleanly left-to-right.
+
+## 3. Keep words terse, visuals real
+- Screen titles should name the beat simply (\`"Owner opens invite modal"\`, \`"Invitee lands in workspace"\`), not route boilerplate.
+- After capturing beats, summarize the storyboard briefly and let the user step through it with \`← / →\` or leave comment bubbles on any beat.`,
+
+  annotations: `# Liveboard — Reviewing & Resolving Visual Comments
+
+Humans leave numbered Plannotator-style comment bubbles and freehand/arrow/box drawings directly on screens and storyboard beats.
+
+## Exact workflow
+1. Call \`liveboard_list_annotations\` (defaults to \`status: "open"\`; pass \`currentPageOnly: true\` to focus on what the user is viewing).
+2. For each open comment you need to act on, call \`liveboard_get_annotation({ annotationId })\`.
+   - This returns the full comment thread, screen route/state metadata, AND a **cropped annotated PNG** showing the exact pixels and markup around the bubble.
+3. Make the code fix in the app.
+4. Refresh the screen in place with \`liveboard_capture_screen({ recaptureScreenId })\` so the human sees the updated UI live without losing their bubble thread.
+5. Reply inside the bubble and mark it resolved with \`liveboard_respond_annotation({ annotationId, reply: "Updated spacing to 8px and recaptured.", status: "resolved" })\`.`,
+};
