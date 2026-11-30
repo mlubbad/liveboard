@@ -728,9 +728,11 @@ try {
   await page.locator("[data-manual-body]").waitFor({ state: "visible" });
   await page.locator("[data-copy-connect-prompt]").click();
 
-  // Close via Done and verify sidebar badge shows 2 connected agents!
+  // Close via Done and verify sidebar badge shows BOTH connected agent icons (Claude + Codex) and count 2!
   await page.locator("[data-connect-done]").click();
   await page.locator("[data-connect-modal]").waitFor({ state: "hidden" });
+  await page.locator('[data-sidebar-connected-icon="claude"]').waitFor({ state: "visible" });
+  await page.locator('[data-sidebar-connected-icon="codex"]').waitFor({ state: "visible" });
   const connectedBadge = await page.locator("[data-connected-agents-count]").textContent();
   assert.equal(connectedBadge?.trim(), "2", "Sidebar connect button should display 2 connected agents");
 

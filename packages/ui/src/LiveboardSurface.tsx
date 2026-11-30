@@ -12,6 +12,7 @@ import {
   resolveBoardPages,
   type ActiveTool,
   type AgentConnectionsStatus,
+  type AgentHarnessId,
   type BoardSnapshot,
   type BoardSummary,
   type Camera,
@@ -23,6 +24,7 @@ import {
   type ViewMode,
 } from "@liveboard/core";
 import { allOrderedScreens, CanvasView, type CanvasHandle } from "./CanvasView";
+import { AgentIcon } from "./AgentIcons";
 import { ConnectAgentsModal } from "./ConnectAgentsModal";
 import { FocusView } from "./FocusView";
 import { PagesSidebar, type PageNavEntry } from "./PagesSidebar";
@@ -110,7 +112,7 @@ export function LiveboardSurface({
   const [restoredCamera, setRestoredCamera] = useState<Camera | null>(null);
   const [activeActivities, setActiveActivities] = useState<readonly ScreenActivity[]>([]);
   const [connectOpen, setConnectOpen] = useState(false);
-  const [connectedAgentCount, setConnectedAgentCount] = useState(0);
+  const [connectedAgents, setConnectedAgents] = useState<readonly AgentHarnessId[]>([]);
 
   const canvasHandleRef = useRef<CanvasHandle | null>(null);
   const zoomReadoutRef = useRef<HTMLSpanElement | null>(null);
@@ -120,10 +122,10 @@ export function LiveboardSurface({
   const cameraByPageRef = useRef<Map<string, Camera>>(new Map());
 
   const handleAgentStatusUpdated = useCallback((status: AgentConnectionsStatus) => {
-    setConnectedAgentCount(status.agents.filter((a) => a.connected).length);
+    setConnectedAgents(status.agents.filter((a) => a.connected).map((a) => a.id));
   }, []);
 
-  // Hydrate initial connected agent badge count without blocking board load.
+  // Hydrate initial connected agents without blocking board load.
   useEffect(() => {
     if (!host.getAgentConnections) return;
     let cancelled = false;
@@ -131,7 +133,7 @@ export function LiveboardSurface({
       .getAgentConnections()
       .then((status) => {
         if (!cancelled) {
-          setConnectedAgentCount(status.agents.filter((a) => a.connected).length);
+          setConnectedAgents(status.agents.filter((a) => a.connected).map((a) => a.id));
         }
       })
       .catch(() => {
@@ -523,7 +525,7 @@ export function LiveboardSurface({
                   onOpenConnectAgents={
                     host.getAgentConnections ? () => setConnectOpen(true) : undefined
                   }
-                  connectedAgentCount={connectedAgentCount}
+                  connectedAgents={connectedAgents}
                   onCollapse={() => setSidebarPref("closed")}
                 />
               )}
@@ -605,12 +607,26 @@ export function LiveboardSurface({
                         data-connect-agents-btn=""
                         onClick={() => setConnectOpen(true)}
                       >
-                        <Plug size={13} />
+                        <span className="lb-sidebar-connect-icons" aria-hidden="true">
+                          {connectedAgents.length > 0 ? (
+                            connectedAgents.slice(0, 3).map((agentId) => (
+                              <span
+                                key={agentId}
+                                className="lb-sidebar-connect-glyph"
+                                data-sidebar-connected-icon={agentId}
+                              >
+                                <AgentIcon agent={agentId} size={13} />
+                              </span>
+                            ))
+                          ) : (
+                            <Plug size={13} />
+                          )}
+                        </span>
                         <span>Connect agents</span>
-                        {connectedAgentCount > 0 && (
+                        {connectedAgents.length > 0 && (
                           <span className="lb-sidebar-connect-pill" data-connected-agents-count="">
                             <span className="lb-sidebar-connect-dot" aria-hidden="true" />
-                            {connectedAgentCount}
+                            {connectedAgents.length}
                           </span>
                         )}
                       </button>
