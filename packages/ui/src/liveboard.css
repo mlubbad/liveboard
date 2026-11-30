@@ -761,16 +761,6 @@
   background: var(--lb-surface-hover);
 }
 
-.lb-count-pill {
-  padding: 2px 7px;
-  border-radius: 999px;
-  background: var(--lb-surface-hover);
-  color: var(--lb-fg-muted);
-  font-size: 11.5px;
-  font-weight: 500;
-  font-variant-numeric: tabular-nums;
-}
-
 .lb-btn-group {
   display: inline-flex;
   align-items: center;

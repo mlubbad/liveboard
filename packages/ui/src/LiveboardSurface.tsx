@@ -781,63 +781,48 @@ export function LiveboardSurface({
 
               <div className="lb-stage-wrap">
                 <header className="lb-hud-top" data-liveboard-toolbar="">
-                  <div className="lb-hud-group">
-                    {!sidebarOpen && (
-                      <>
-                        <button
-                          type="button"
-                          className="lb-icon-btn"
-                          data-sidebar-toggle=""
-                          aria-label="Show pages sidebar"
-                          title="Show pages ([)"
-                          onClick={handleToggleSidebar}
+                  {!sidebarOpen ? (
+                    <div className="lb-hud-group">
+                      <button
+                        type="button"
+                        className="lb-icon-btn"
+                        data-sidebar-toggle=""
+                        aria-label="Show pages sidebar"
+                        title="Show pages ([)"
+                        onClick={handleToggleSidebar}
+                      >
+                        <PanelLeftOpen size={15} />
+                      </button>
+                      {boards.length > 1 ? (
+                        <select
+                          className="lb-select"
+                          aria-label="Select board"
+                          value={snapshot.board.id}
+                          onChange={(e) => handleSelectBoard(e.target.value)}
                         >
-                          <PanelLeftOpen size={15} />
-                        </button>
-                        {boards.length > 1 ? (
-                          <select
-                            className="lb-select"
-                            aria-label="Select board"
-                            value={snapshot.board.id}
-                            onChange={(e) => handleSelectBoard(e.target.value)}
-                          >
-                            {boards.map((b) => (
-                              <option key={b.id} value={b.id}>
-                                {b.name}
-                              </option>
-                            ))}
-                          </select>
-                        ) : (
-                          <span className="lb-board-name" data-board-name="">
-                            {snapshot.board.name}
+                          {boards.map((b) => (
+                            <option key={b.id} value={b.id}>
+                              {b.name}
+                            </option>
+                          ))}
+                        </select>
+                      ) : (
+                        <span className="lb-board-name" data-board-name="">
+                          {snapshot.board.name}
+                        </span>
+                      )}
+                      {hasMultiplePages && activePage && (
+                        <>
+                          <span className="lb-divider" aria-hidden="true" />
+                          <span className="lb-board-name" data-active-page-name="">
+                            {activePage.title}
                           </span>
-                        )}
-                        {hasMultiplePages && activePage && (
-                          <>
-                            <span className="lb-divider" aria-hidden="true" />
-                            <span className="lb-board-name" data-active-page-name="">
-                              {activePage.title}
-                            </span>
-                          </>
-                        )}
-                      </>
-                    )}
-                    {sidebarOpen && activePage && (
-                      <span className="lb-board-name" data-active-page-name="">
-                        {activePage.title}
-                      </span>
-                    )}
-                    <span className="lb-count-pill" data-screen-count="">
-                      {orderedScreens.length}{" "}
-                      {isActiveStoryboard
-                        ? orderedScreens.length === 1
-                          ? "beat"
-                          : "beats"
-                        : orderedScreens.length === 1
-                          ? "screen"
-                          : "screens"}
-                    </span>
-                  </div>
+                        </>
+                      )}
+                    </div>
+                  ) : (
+                    <div aria-hidden="true" />
+                  )}
 
                   {isActiveStoryboard && orderedScreens.length > 0 && (
                     <nav

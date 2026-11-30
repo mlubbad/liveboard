@@ -437,8 +437,7 @@ try {
     },
   );
   await page.locator(`[data-artboard="${scrSettings.id}"]`).waitFor({ state: "visible", timeout: 5000 });
-  const countText = await page.locator("[data-screen-count]").textContent();
-  assert.equal(countText?.trim(), "6 screens");
+  assert.equal(await page.locator("[data-artboard]").count(), 6, "Canvas should render 6 screens live over SSE");
   console.log("PASS 6/7: Live SSE delivered newly captured screen into open canvas with no reload");
 
   // 7. Verify Fit button, Focus mode ("bring to front"), Open live link, arrow stepping, and Esc camera restore

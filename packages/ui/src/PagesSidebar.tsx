@@ -509,7 +509,7 @@ export function PagesSidebar({
 
         {storyboardEntries.length === 0 && addStoryboardState.kind === "idle" && (
           <div className="lb-sidebar-sb-empty">
-            Step-by-step workflow flows appear here.
+            Step-by-step workflows appear here.
           </div>
         )}
 
